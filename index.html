@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="nvidia">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b0f0c" />
+  <title>SWL-01 // Built by Gousu-Lab</title>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  <style>
+    :root, [data-theme="nvidia"] {
+      --bg: #080c09;
+      --bg-img: radial-gradient(circle at 20% 20%, rgba(118,185,0,0.18), transparent 45%),
+                linear-gradient(rgba(118,185,0,0.05) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(118,185,0,0.05) 1px, transparent 1px);
+      --bg-size: cover, 26px 26px, 26px 26px;
+      --surface: rgba(16, 23, 18, 0.92);
+      --surface2: rgba(27, 38, 30, 0.95);
+      --border: #263829;
+      --text: #ecfdf5;
+      --muted: #86efac;
+      --accent: #76b900;
+      --accent-text: #050805;
+      --user-bg: #1e3a1e;
+      --user-text: #ffffff;
+      --radius: 12px;
+    }
+    [data-theme="cute"] {
+      --bg: #fff5f8;
+      --bg-img: radial-gradient(circle at 80% 10%, #ffd6e7 0%, transparent 45%),
+                radial-gradient(circle at 15% 85%, #e0f2fe 0%, transparent 50%);
+      --bg-size: cover;
+      --surface: rgba(255, 255, 255, 0.92);
+      --surface2: #ffe4ee;
+      --border: #f9a8d4;
+      --text: #4a154b;
+      --muted: #be185d;
+      --accent: #ec4899;
+      --accent-text: #ffffff;
+      --user-bg: linear-gradient(135deg, #f472b6, #c084fc);
+      --user-text: #ffffff;
+      --radius: 22px;
+    }
+    [data-theme="nature"] {
+      --bg: #071710;
+      --bg-img: linear-gradient(rgba(5, 20, 13, 0.68), rgba(5, 20, 13, 0.82)),
+                url("https://upload.wikimedia.org/wikipedia/commons/thumb/1/1a/24701-nature-natural-beauty.jpg/1280px-24701-nature-natural-beauty.jpg");
+      --bg-size: cover;
+      --surface: rgba(10, 31, 22, 0.84);
+      --surface2: rgba(20, 54, 38, 0.9);
+      --border: rgba(52, 211, 153, 0.35);
+      --text: #ecfdf5;
+      --muted: #6ee7b7;
+      --accent: #facc15;
+      --accent-text: #062114;
+      --user-bg: #065f46;
+      --user-text: #ffffff;
+      --radius: 14px;
+    }
+    [data-theme="sky"] {
+      --bg: #0c4a6e;
+      --bg-img: linear-gradient(rgba(12, 74, 110, 0.45), rgba(3, 105, 161, 0.65)),
+                url("https://upload.wikimedia.org/wikipedia/commons/thumb/6/6b/Cumulus_clouds_in_fair_weather.jpeg/1280px-Cumulus_clouds_in_fair_weather.jpeg");
+      --bg-size: cover;
+      --surface: rgba(240, 249, 255, 0.88);
+      --surface2: rgba(224, 242, 254, 0.95);
+      --border: rgba(2, 132, 199, 0.35);
+      --text: #0c4a6e;
+      --muted: #0369a1;
+      --accent: #0284c7;
+      --accent-text: #ffffff;
+      --user-bg: #0284c7;
+      --user-text: #ffffff;
+      --radius: 18px;
+    }
+    [data-theme="space"] {
+      --bg: #03030c;
+      --bg-img: linear-gradient(rgba(3, 3, 14, 0.65), rgba(3, 3, 14, 0.82)),
+                url("https://upload.wikimedia.org/wikipedia/commons/thumb/b/b1/Pillars_of_creation_2014_HST_WFC3-UVIS_full_res_denoised.jpg/1024px-Pillars_of_creation_2014_HST_WFC3-UVIS_full_res_denoised.jpg");
+      --bg-size: cover;
+      --surface: rgba(11, 13, 34, 0.85);
+      --surface2: rgba(24, 27, 64, 0.92);
+      --border: rgba(129, 140, 248, 0.38);
+      --text: #eef2ff;
+      --muted: #a5b4fc;
+      --accent: #38bdf8;
+      --accent-text: #030712;
+      --user-bg: linear-gradient(135deg, #312e81, #4338ca);
+      --user-text: #ffffff;
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background-color: var(--bg);
+      background-image: var(--bg-img);
+      background-size: var(--bg-size);
+      background-position: center;
+      color: var(--text);
+      display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
+      transition: background 0.35s ease, color 0.25s ease;
+    }
+
+    header {
+      padding: 7px 9px; background: var(--surface); backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; gap: 4px;
+    }
+    .brand-wrap { display: flex; flex-direction: column; min-width: 0; }
+    .brand { font-weight: 900; font-size: 13.5px; letter-spacing: 0.3px; display: flex; align-items: center; gap: 4px; }
+    .brand span { color: var(--accent); font-family: monospace; }
+    .sub-brand { font-size: 9px; color: var(--muted); font-weight: 800; letter-spacing: 0.4px; }
+
+    .tabs { display: flex; background: var(--surface2); padding: 2px; border-radius: 9px; border: 1px solid var(--border); }
+    .tab { padding: 4px 7px; border-radius: 7px; font-size: 11px; font-weight: 700; border: none; background: transparent; color: var(--muted); cursor: pointer; }
+    .tab.active { background: var(--accent); color: var(--accent-text); }
+
+    .icon-btn {
+      background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+      padding: 5px 7px; border-radius: 8px; font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+    }
+
+    .theme-bar {
+      display: flex; gap: 5px; padding: 5px 10px; background: var(--surface); backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border); overflow-x: auto; align-items: center;
+    }
+    .t-chip {
+      padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 700;
+      border: 1px solid var(--border); background: var(--surface2); color: var(--text); cursor: pointer; white-space: nowrap;
+    }
+    .t-chip.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+
+    .view { display: none; flex: 1; flex-direction: column; overflow: hidden; }
+    .view.active { display: flex; }
+
+    #chat { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+    .msg {
+      max-width: 96%; padding: 11px 14px; border-radius: var(--radius);
+      line-height: 1.5; font-size: 14.5px; word-wrap: break-word; backdrop-filter: blur(12px);
+    }
+    .user { align-self: flex-end; background: var(--user-bg); color: var(--user-text); border-bottom-right-radius: 4px; white-space: pre-wrap; }
+    .bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 4px; width: 100%; }
+
+    .file-card {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      background: var(--surface2); border: 1px solid var(--accent); border-radius: 10px;
+      padding: 8px 10px; margin: 8px 0; font-family: monospace; font-size: 12.5px;
+    }
+    .file-card button { background: var(--accent); color: var(--accent-text); border: none; padding: 4px 9px; border-radius: 6px; font-weight: 800; font-size: 11.5px; cursor: pointer; }
+    .exec-card { background: rgba(0,0,0,0.45); border-left: 3px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin: 8px 0; font-family: monospace; font-size: 12px; color: #e2e8f0; }
+    .exec-card.fail { border-left-color: #ef4444; }
+    .exec-out { margin-top: 4px; white-space: pre-wrap; max-height: 110px; overflow-y: auto; }
+
+    .md h1, .md h2, .md h3 { margin: 9px 0 5px; font-weight: 800; }
+    .md h1 { font-size: 16.5px; } .md h2 { font-size: 15px; } .md h3 { font-size: 14px; }
+    .md p { margin-bottom: 8px; } .md ul, .md ol { margin: 5px 0 8px 18px; }
+    .md code { background: rgba(0,0,0,0.25); padding: 2px 5px; border-radius: 5px; font-family: monospace; font-size: 12.5px; }
+    .table-wrap { overflow-x: auto; margin: 8px 0; border-radius: 8px; border: 1px solid var(--border); }
+    .md table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 360px; }
+    .md th, .md td { padding: 7px 9px; border-bottom: 1px solid var(--border); text-align: left; }
+    .md th { background: var(--surface2); color: var(--accent); }
+    .code-wrap { position: relative; margin: 8px 0; border-radius: 8px; overflow: hidden; border: 1px solid #30363d; }
+    .code-wrap pre { overflow-x: auto; padding: 10px; background: #0d1117; color: #e6edf3; font-size: 12.5px; white-space: pre; }
+    .copy-code { position: absolute; top: 5px; right: 5px; background: #21262d; color: #fff; border: 1px solid #30363d; padding: 2px 7px; border-radius: 5px; font-size: 11px; cursor: pointer; }
+
+    details { background: rgba(0,0,0,0.22); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; margin-bottom: 8px; font-size: 12.5px; }
+    summary { cursor: pointer; font-weight: 700; color: var(--accent); }
+    .think-text { margin-top: 5px; white-space: pre-wrap; max-height: 140px; overflow-y: auto; font-family: monospace; font-size: 11.5px; opacity: 0.85; }
+
+    .slash-bar { display: flex; gap: 6px; padding: 6px 10px; background: var(--surface); border-top: 1px solid var(--border); overflow-x: auto; }
+    .slash-chip { background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-family: monospace; font-size: 11.5px; padding: 4px 9px; border-radius: 99px; white-space: nowrap; cursor: pointer; }
+    form { display: flex; gap: 6px; padding: 8px 10px; background: var(--surface); backdrop-filter: blur(14px); border-top: 1px solid var(--border); align-items: center; }
+    input[type="text"], input[type="password"], select { flex: 1; padding: 10px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-size: 14px; outline: none; }
+    .send-btn { padding: 0 14px; height: 38px; border-radius: var(--radius); border: none; background: var(--accent); color: var(--accent-text); font-weight: 800; font-size: 13.5px; cursor: pointer; }
+    .send-btn.stop { background: #ef4444; color: #fff; }
+
+    .ws-toolbar { display: flex; gap: 6px; padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .file-pills { display: flex; gap: 6px; padding: 8px 10px; background: var(--surface2); border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .f-pill { padding: 5px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-family: monospace; font-size: 12px; color: var(--text); cursor: pointer; white-space: nowrap; }
+    .f-pill.active { background: var(--accent); color: var(--accent-text); font-weight: 800; }
+    #editor { flex: 1; width: 100%; background: #0d1117; color: #e6edf3; border: none; padding: 12px; font-family: monospace; font-size: 13.5px; line-height: 1.45; resize: none; outline: none; }
+    #terminal { height: 135px; background: #05080f; border-top: 1px solid var(--border); padding: 10px; font-family: monospace; font-size: 12px; color: #4ade80; overflow-y: auto; white-space: pre-wrap; }
+
+    .panel-box { padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    .card { background: var(--surface); backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px; display: flex; flex-direction: column; gap: 8px; }
+
+    footer { text-align: center; font-size: 10px; padding: 4px; background: var(--surface); color: var(--muted); border-top: 1px solid var(--border); font-weight: 800; letter-spacing: 0.4px; }
+
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.78); display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+    .modal-bg.open { display: flex; }
+    .modal-box { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 16px; padding: 16px; width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 10px; }
+    .modal-box textarea { width: 100%; height: 110px; background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 13.5px; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="brand-wrap">
+      <div class="brand"><span>◈</span> SWL-01</div>
+      <div class="sub-brand">BY GOUSU-LAB</div>
+    </div>
+    <div class="tabs">
+      <button class="tab active" id="tabChat" onclick="switchTab('chat')">Agent</button>
+      <button class="tab" id="tabCode" onclick="switchTab('code')">Files (<span id="fCount">1</span>)</button>
+      <button class="tab" id="tabNet" onclick="switchTab('net')">Devices</button>
+    </div>
+    <div style="display:flex; gap:4px; align-items:center;">
+      <button class="icon-btn" id="roleBadge" onclick="openAuthModal()" title="Switch Guest / Owner Mode">👤 Guest</button>
+      <button class="icon-btn" onclick="openMem()" title="Memory">🧠</button>
+    </div>
+  </header>
+
+  <div class="theme-bar">
+    <span style="font-size:10.5px; font-weight:800; opacity:0.8;">THEME:</span>
+    <button class="t-chip active" data-t="nvidia" onclick="setTheme('nvidia')">⚡ NVIDIA</button>
+    <button class="t-chip" data-t="cute" onclick="setTheme('cute')">🌸 Cute</button>
+    <button class="t-chip" data-t="nature" onclick="setTheme('nature')">🌿 NatGeo Nature</button>
+    <button class="t-chip" data-t="sky" onclick="setTheme('sky')">☁️ Blue Sky</button>
+    <button class="t-chip" data-t="space" onclick="setTheme('space')">🚀 NASA Space</button>
+  </div>
+
+  <!-- 1. AGENT VIEW -->
+  <div class="view active" id="viewChat">
+    <div id="chat"></div>
+    <div class="slash-bar">
+      <button class="slash-chip" onclick="useCmd('/build ')">/build</button>
+      <button class="slash-chip" onclick="useCmd('/esp32 ')">/esp32</button>
+      <button class="slash-chip" onclick="useCmd('/tv ')">/tv</button>
+      <button class="slash-chip" onclick="useCmd('/reverse ')">/reverse</button>
+      <button class="slash-chip" onclick="undoCheckpoint()">⏪ Undo</button>
+      <button class="slash-chip" onclick="clearChat()">/clear</button>
+    </div>
+    <form id="form">
+      <label class="icon-btn" style="cursor:pointer;" title="Upload Code or APK/Binary">🔍<input type="file" id="reUp" hidden onchange="inspectBinary(event)" /></label>
+      <input id="input" type="text" placeholder="Ask SWL-01 to build or control devices..." autocomplete="off" />
+      <button id="btn" class="send-btn" type="submit">Run</button>
+    </form>
+  </div>
+
+  <!-- 2. CODE WORKSPACE VIEW -->
+  <div class="view" id="viewCode">
+    <div class="ws-toolbar">
+      <button class="icon-btn" onclick="createNewFile()">+ File</button>
+      <button class="icon-btn" style="background:var(--accent); color:var(--accent-text);" onclick="runCurrentFile()">▶ Run / Preview</button>
+      <button class="icon-btn" onclick="undoCheckpoint()">⏪ Undo</button>
+      <button class="icon-btn" onclick="downloadZip()">⬇ Zip</button>
+      <button class="icon-btn" onclick="deleteCurrentFile()">🗑</button>
+    </div>
+    <div class="file-pills" id="filePills"></div>
+    <textarea id="editor" spellcheck="false" oninput="saveEditorContent()"></textarea>
+    <div id="terminal">$ SWL-01 Execution Console Ready.</div>
+  </div>
+
+  <!-- 3. DEVICES & GITHUB HUB -->
+  <div class="view" id="viewNet">
+    <div class="panel-box">
+      <div class="card">
+        <div style="font-weight:800; font-size:14.5px;">🔌 Connect ESP32, Smart TV & Fire TV Hub</div>
+        <select id="nodeType">
+          <option value="ESP32 Hub (IR + Relay Master)">ESP32 Hub (IR + Relay Master)</option>
+          <option value="Fire TV (ADB Bridge)">Fire TV (ADB Bridge)</option>
+          <option value="Smart TV (IR / IP)">Smart TV (IR / IP)</option>
+          <option value="Android / Termux Node">Android / Termux Node</option>
+        </select>
+        <input type="text" id="nodeName" placeholder="Device Name (e.g., LivingRoom-ESP32 or FireTV)" />
+        <input type="text" id="nodeIp" placeholder="IP or Tunnel URL (e.g., 192.168.1.50)" />
+        <button class="send-btn" onclick="addNode()">+ Connect Device</button>
+        <div id="nodeList" style="display:flex; flex-direction:column; gap:6px; margin-top:6px;"></div>
+        <button class="icon-btn" style="margin-top:4px;" onclick="generateEsp32Hub()">⚡ Auto-Build ESP32 Master Hub Firmware</button>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:800; font-size:14.5px;">🐙 Auto-Install & Reverse-Engineer GitHub Repo</div>
+        <div style="display:flex; gap:6px;">
+          <input type="text" id="repoUrl" placeholder="https://github.com/user/repo" />
+          <button class="send-btn" onclick="cloneRepo()">Clone</button>
+        </div>
+        <div id="cloneStatus" style="font-size:12px; font-family:monospace;"></div>
+      </div>
+    </div>
+  </div>
+
+  <footer>SWL-01 • BUILT BY GOUSU-LAB (GOSUSAKLEN ABDUL HALEEM ATTAR)</footer>
+
+  <!-- MEMORY MODAL -->
+  <div class="modal-bg" id="memModal">
+    <div class="modal-box">
+      <div style="font-weight:800;">🧠 SWL-01 Persistent Memory</div>
+      <textarea id="memInput" placeholder="Store coding rules, ESP32 pinouts, TV/Fire TV IPs, or personal preferences..."></textarea>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button class="icon-btn" onclick="document.getElementById('memModal').classList.remove('open')">Close</button>
+        <button class="send-btn" onclick="saveMem()">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PREVIEW MODAL -->
+  <div class="modal-bg" id="previewModal">
+    <div class="modal-box" style="max-width:95vw; height:82dvh;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="font-size:14px;">📱 Live Preview</strong>
+        <button class="icon-btn" onclick="document.getElementById('previewModal').classList.remove('open')">✕ Close</button>
+      </div>
+      <iframe id="previewFrame" style="flex:1; width:100%; border:1px solid var(--border); border-radius:8px; background:#fff;"></iframe>
+    </div>
+  </div>
+
+  <!-- GUEST & OWNER SIGN-IN MODAL -->
+  <div class="modal-bg" id="pinModal">
+    <div class="modal-box">
+      <div style="font-weight:900; font-size:16px;">◈ Welcome to SWL-01</div>
+      <div style="font-size:12.5px; opacity:0.85;">Built by Gousu-Lab • Choose how you want to enter:</div>
+      <button class="send-btn" style="width:100%;" onclick="enterAsGuest()">👤 Continue as Guest</button>
+      <div style="text-align:center; font-size:11px; opacity:0.65; margin:2px 0;">— OR OWNER UNLOCK —</div>
+      <input type="password" id="pinInput" placeholder="Enter Owner PIN..." />
+      <div style="display:flex; gap:8px;">
+        <button class="icon-btn" style="flex:1;" onclick="document.getElementById('pinModal').classList.remove('open')">Cancel</button>
+        <button class="send-btn" style="flex:1;" onclick="savePin()">👑 Unlock Owner</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let files = JSON.parse(localStorage.getItem("swl_files") || 'null') || {
+      "main.py": 'print("SWL-01 Online — Built by Gousu-Lab")\n'
+    };
+    let checkpoints = JSON.parse(localStorage.getItem("swl_cp") || "[]");
+    let activeFile = Object.keys(files)[0];
+    let history = JSON.parse(localStorage.getItem("swl_hist") || "[]");
+    let cachedNodes = {};
+    let abortCtrl = null;
+
+    const chatEl = document.getElementById("chat");
+    const editor = document.getElementById("editor");
+    const terminal = document.getElementById("terminal");
+
+    function setTheme(t) {
+      document.documentElement.setAttribute("data-theme", t);
+      localStorage.setItem("swl_theme", t);
+      document.querySelectorAll(".t-chip").forEach(c => c.classList.toggle("active", c.dataset.t === t));
+    }
+    setTheme(localStorage.getItem("swl_theme") || "nvidia");
+
+    function updateRoleBadge() {
+      const p = localStorage.getItem("swl_pin") || "";
+      const badge = document.getElementById("roleBadge");
+      if (badge) badge.textContent = (p && p !== "guest") ? "👑 Owner" : "👤 Guest";
+    }
+    function openAuthModal() {
+      document.getElementById("pinModal").classList.add("open");
+    }
+    function enterAsGuest() {
+      localStorage.setItem("swl_pin", "guest");
+      document.getElementById("pinModal").classList.remove("open");
+      updateRoleBadge();
+    }
+    function checkAuth() {
+      updateRoleBadge();
+      if (!localStorage.getItem("swl_pin")) {
+        document.getElementById("pinModal").classList.add("open");
+      }
+    }
+    function savePin() {
+      const val = document.getElementById("pinInput").value.trim();
+      if (!val) return;
+      localStorage.setItem("swl_pin", val);
+      document.getElementById("pinModal").classList.remove("open");
+      updateRoleBadge();
+    }
+
+    function switchTab(t) {
+      ["chat", "code", "net"].forEach(id => {
+        document.getElementById("tab" + id[0].toUpperCase() + id.slice(1)).classList.toggle("active", id === t);
+        document.getElementById("view" + id[0].toUpperCase() + id.slice(1)).classList.toggle("active", id === t);
+      });
+      if (t === "code") renderWorkspace();
+      if (t === "net") loadNodes();
+    }
+
+    function openMem() {
+      document.getElementById("memInput").value = localStorage.getItem("swl_mem") || "";
+      document.getElementById("memModal").classList.add("open");
+    }
+    function saveMem() {
+      localStorage.setItem("swl_mem", document.getElementById("memInput").value);
+      document.getElementById("memModal").classList.remove("open");
+    }
+
+    function useCmd(cmd) {
+      const inp = document.getElementById("input");
+      inp.value = cmd + inp.value;
+      inp.focus();
+    }
+
+    function saveCheckpoint() {
+      checkpoints.push(JSON.stringify(files));
+      if (checkpoints.length > 10) checkpoints.shift();
+      localStorage.setItem("swl_cp", JSON.stringify(checkpoints));
+    }
+
+    function undoCheckpoint() {
+      if (!checkpoints.length) return alert("No earlier checkpoint saved.");
+      files = JSON.parse(checkpoints.pop());
+      localStorage.setItem("swl_cp", JSON.stringify(checkpoints));
+      activeFile = Object.keys(files)[0] || "";
+      syncFiles();
+      renderWorkspace();
+      alert("⏪ Workspace restored!");
+    }
+
+    function clearChat() {
+      history = [];
+      localStorage.setItem("swl_hist", "[]");
+      renderChat();
+    }
+
+    function syncFiles() {
+      localStorage.setItem("swl_files", JSON.stringify(files));
+      document.getElementById("fCount").textContent = Object.keys(files).length;
+    }
+
+    function renderWorkspace() {
+      syncFiles();
+      const pills = document.getElementById("filePills");
+      pills.innerHTML = "";
+      const keys = Object.keys(files);
+      if (!files[activeFile]) activeFile = keys[0] || "";
+      keys.forEach(k => {
+        const b = document.createElement("button");
+        b.className = "f-pill" + (k === activeFile ? " active" : "");
+        b.textContent = k;
+        b.onclick = () => { activeFile = k; renderWorkspace(); };
+        pills.appendChild(b);
+      });
+      editor.value = activeFile ? files[activeFile] : "";
+    }
+
+    function saveEditorContent() {
+      if (activeFile) { files[activeFile] = editor.value; syncFiles(); }
+    }
+
+    function createNewFile() {
+      const name = prompt("New filename:");
+      if (!name || !name.trim()) return;
+      saveCheckpoint();
+      files[name.trim()] = "";
+      activeFile = name.trim();
+      renderWorkspace();
+    }
+
+    function deleteCurrentFile() {
+      if (!activeFile || Object.keys(files).length <= 1) return alert("Keep at least one file.");
+      if (confirm("Delete " + activeFile + "?")) {
+        saveCheckpoint();
+        delete files[activeFile];
+        activeFile = Object.keys(files)[0];
+        renderWorkspace();
+      }
+    }
+
+    async function runCurrentFile() {
+      if (!activeFile) return;
+      if (activeFile.endsWith(".html")) {
+        document.getElementById("previewFrame").srcdoc = files[activeFile];
+        document.getElementById("previewModal").classList.add("open");
+        return;
+      }
+      terminal.textContent = "$ Running " + activeFile + "...";
+      const res = await fetch("/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
+        body: JSON.stringify({ filename: activeFile, files })
+      });
+      const data = await res.json();
+      terminal.textContent = "$ python3 " + activeFile + "\n" + (data.output || data.detail);
+    }
+
+    async function downloadZip() {
+      const res = await fetch("/export-zip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files })
+      });
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "SWL-01-GousuLab.zip";
+      a.click();
+    }
+
+    function generateEsp32Hub() {
+      switchTab("chat");
+      document.getElementById("input").value =
+        "Build a complete, clean ESP32 Master IoT Hub firmware (esp32_hub.ino) + Python Fire TV ADB bridge (firetv_bridge.py) that connects via Wi-Fi HTTP POST /cmd to control Smart TVs (IR/CEC), Fire TV navigation/apps, and GPIO relays with minimal wiring.";
+      document.getElementById("form").dispatchEvent(new Event("submit"));
+    }
+
+    async function loadNodes() {
+      const res = await fetch("/nodes").then(r => r.json()).catch(() => ({nodes: {}}));
+      cachedNodes = res.nodes || {};
+      const box = document.getElementById("nodeList");
+      box.innerHTML = "";
+      Object.entries(cachedNodes).forEach(([name, info]) => {
+        const div = document.createElement("div");
+        div.className = "file-card";
+        div.innerHTML = `<div><strong>📡 ${name}</strong> (${info.device_type})<br><span style="font-size:11px;">${info.ip_url} • ${info.status}</span></div><button onclick="delNode('${name}')">✕</button>`;
+        box.appendChild(div);
+      });
+    }
+    async function addNode() {
+      const name = document.getElementById("nodeName").value.trim();
+      const ip_url = document.getElementById("nodeIp").value.trim();
+      const device_type = document.getElementById("nodeType").value;
+      if (!name || !ip_url) return;
+      await fetch("/nodes/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
+        body: JSON.stringify({ name, ip_url, device_type })
+      });
+      document.getElementById("nodeName").value = "";
+      document.getElementById("nodeIp").value = "";
+      loadNodes();
+    }
+    async function delNode(name) {
+      await fetch("/nodes/" + encodeURIComponent(name), { method: "DELETE" });
+      loadNodes();
+    }
+
+    async function triggerDeviceCmd(cmdObj, statusEl) {
+      const entries = Object.entries(cachedNodes);
+      if (!entries.length) {
+        statusEl.textContent = "⚠️ No ESP32/TV node registered in 'Devices' tab yet.";
+        return;
+      }
+      const [name, info] = entries[0];
+      statusEl.textContent = `⏳ Sending to ${name} (${info.ip_url})...`;
+      try {
+        const direct = await fetch(info.ip_url + (cmdObj.endpoint || "/cmd"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(cmdObj)
+        });
+        statusEl.textContent = `✅ Executed directly on ${name} (HTTP ${direct.status})`;
+      } catch (_) {
+        const relay = await fetch("/nodes/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
+          body: JSON.stringify({ target_url: info.ip_url, endpoint: cmdObj.endpoint || "/cmd", payload: cmdObj })
+        }).then(r => r.json());
+        statusEl.textContent = (relay.ok ? "✅ " : "ℹ️ ") + relay.response;
+      }
+    }
+
+    async function cloneRepo() {
+      const url = document.getElementById("repoUrl").value.trim();
+      const st = document.getElementById("cloneStatus");
+      if (!url) return;
+      st.textContent = "⏳ Cloning repository into SWL-01 workspace...";
+      const res = await fetch("/clone-repo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
+        body: JSON.stringify({ repo_url: url })
+      });
+      const data = await res.json();
+      if (!res.ok) { st.textContent = "❌ " + (data.detail || "Clone failed"); return; }
+      saveCheckpoint();
+      Object.assign(files, data.files);
+      activeFile = Object.keys(data.files)[0];
+      syncFiles();
+      st.textContent = `✅ Imported ${Object.keys(data.files).length} files into SWL-01!`;
+    }
+
+    async function inspectBinary(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/reverse-inspect", {
+        method: "POST",
+        headers: { "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
+        body: fd
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.detail || "Inspection failed");
+      saveCheckpoint();
+      files[data.filename] = data.report;
+      activeFile = data.filename;
+      syncFiles();
+      document.getElementById("input").value = `Reverse engineer ${data.filename}: explain architecture, endpoints, security findings, and rebuild clean source code.`;
+      alert(`🔍 Extracted dossier into ${data.filename}! Tap Run.`);
+    }
+
+    function applyAgentDirectives(rawText, commitToDisk = false) {
+      const fileRegex = /<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]*?)<<<END_FILE>>>/g;
+      const cmdRegex = /<<<DEVICE_CMD:\s*(\{[^\n>]+\})>>>/g;
+      let match;
+      const written = [];
+      const cmds = [];
+      let displayMd = rawText;
+
+      while ((match = fileRegex.exec(rawText)) !== null) {
+        const fname = match[1].trim();
+        const content = match[2];
+        if (commitToDisk) { files[fname] = content; activeFile = fname; }
+        written.push(fname);
+      }
+      while ((match = cmdRegex.exec(rawText)) !== null) {
+        try { cmds.push(JSON.parse(match[1])); } catch (_) {}
+      }
+
+      if (written.length > 0) {
+        if (commitToDisk) syncFiles();
+        displayMd = displayMd.replace(fileRegex, (_, fn) => `\n> ✅ **Built File:** \`${fn.trim()}\`\n`);
+      }
+      if (cmds.length > 0) {
+        displayMd = displayMd.replace(cmdRegex, "");
+      }
+      return { displayMd, written, cmds };
+    }
+
+    function renderMarkdown(raw, commitToDisk = false) {
+      const { displayMd, written, cmds } = applyAgentDirectives(raw || "", commitToDisk);
+      const temp = document.createElement("div");
+      temp.innerHTML = marked.parse(displayMd);
+
+      temp.querySelectorAll("table").forEach(tbl => {
+        const w = document.createElement("div"); w.className = "table-wrap";
+        tbl.parentNode.insertBefore(w, tbl); w.appendChild(tbl);
+      });
+      temp.querySelectorAll("pre").forEach(pre => {
+        const w = document.createElement("div"); w.className = "code-wrap";
+        const b = document.createElement("button"); b.className = "copy-code"; b.textContent = "Copy";
+        b.onclick = () => { navigator.clipboard.writeText(pre.innerText); b.textContent = "Copied!"; setTimeout(() => b.textContent = "Copy", 1200); };
+        pre.parentNode.insertBefore(w, pre); w.appendChild(b); w.appendChild(pre);
+        const c = pre.querySelector("code"); if (c) hljs.highlightElement(c);
+      });
+
+      written.forEach(fn => {
+        const card = document.createElement("div");
+        card.className = "file-card";
+        card.innerHTML = `<span>📄 ${fn}</span><button>Open</button>`;
+        card.querySelector("button").onclick = () => { activeFile = fn; switchTab("code"); };
+        temp.appendChild(card);
+      });
+
+      cmds.forEach(cmd => {
+        const card = document.createElement("div");
+        card.className = "file-card";
+        card.innerHTML = `<div><strong>📡 ESP32 / TV Action:</strong> <code>${cmd.action || "trigger"}</code> (${cmd.device || "ESP32"})<div class="cmd-st" style="font-size:11px;margin-top:3px;">Ready to dispatch</div></div><button>Send Now</button>`;
+        const st = card.querySelector(".cmd-st");
+        card.querySelector("button").onclick = () => triggerDeviceCmd(cmd, st);
+        temp.appendChild(card);
+      });
+      return temp;
+    }
+
+    function appendExecCard(container, item) {
+      const div = document.createElement("div");
+      div.className = "exec-card" + (item.ok ? "" : " fail");
+      div.innerHTML = `<div><strong>${item.ok ? "✅ Auto-Test Passed" : "❌ Auto-Test Failed"}:</strong> <code>${item.file}</code></div><div class="exec-out"></div>`;
+      div.querySelector(".exec-out").textContent = item.output;
+      container.appendChild(div);
+    }
+
+    function renderChat() {
+      chatEl.innerHTML = "";
+      syncFiles();
+      if (history.length === 0) {
+        chatEl.innerHTML = `<div class="msg bot"><div class="md"><p><strong>◈ SWL-01</strong> — <em>Built by Gousu-Lab</em>.</p><p>Guest Sign-In is active (20 msgs/day). Tap <strong>👤 Guest</strong> in the top bar anytime to unlock Owner PIN.</p></div></div>`;
+        return;
+      }
+      history.forEach(m => {
+        const div = document.createElement("div");
+        div.className = "msg " + (m.role === "user" ? "user" : "bot");
+        if (m.role === "user") {
+          div.textContent = m.content;
+        } else {
+          if (m.thinking) {
+            const d = document.createElement("details");
+            d.innerHTML = `<summary>🧠 SWL-01 Reasoning</summary><div class="think-text"></div>`;
+            d.querySelector(".think-text").textContent = m.thinking;
+            div.appendChild(d);
+          }
+          const md = document.createElement("div"); md.className = "md";
+          md.appendChild(renderMarkdown(m.content, false));
+          div.appendChild(md);
+          (m.execs || []).forEach(ex => appendExecCard(div, ex));
+        }
+        chatEl.appendChild(div);
+      });
+      chatEl.scrollTop = chatEl.scrollHeight;
+    }
+
+    document.getElementById("form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("btn");
+      if (abortCtrl) { abortCtrl.abort(); abortCtrl = null; return; }
+
+      const inp = document.getElementById("input");
+      let text = inp.value.trim();
+      if (!text) return;
+
+      if (text.startsWith("/build ")) text = "Build a complete, production-ready project with all necessary files for: " + text.slice(7);
+      if (text.startsWith("/esp32 ")) text = "Write complete solder-free ESP32 firmware and Python controller code for: " + text.slice(7);
+      if (text.startsWith("/tv ")) text = "Generate ESP32 IR / Fire TV ADB control code and dispatch device command for: " + text.slice(4);
+      if (text.startsWith("/reverse ")) text = "Perform deep reverse-engineering and security audit on the workspace files/dossier: " + text.slice(9);
+
+      saveCheckpoint();
+      history.push({ role: "user", content: text });
+      localStorage.setItem("swl_hist", JSON.stringify(history));
+      renderChat();
+
+      inp.value = "";
+      btn.textContent = "Stop";
+      btn.classList.add("stop");
+
+      const botDiv = document.createElement("div");
+      botDiv.className = "msg bot";
+      botDiv.textContent = "SWL-01 building...";
+      chatEl.appendChild(botDiv);
+      chatEl.scrollTop = chatEl.scrollHeight;
+
+      let detailsEl = null, thinkEl = null, mdBox = null;
+      let fullReply = "", fullThink = "", execLogs = [], buffer = "";
+      abortCtrl = new AbortController();
+
+      try {
+        const res = await fetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
+          signal: abortCtrl.signal,
+          body: JSON.stringify({
+            messages: history.map(m => ({ role: m.role, content: m.content })),
+            files,
+            effort: "high",
+            auto_heal: true,
+            memory: localStorage.getItem("swl_mem") || ""
+          })
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          if (res.status === 401 || res.status === 429) document.getElementById("pinModal").classList.add("open");
+          throw new Error(err.detail || "Server error: " + res.status);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        botDiv.textContent = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop();
+
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const data = JSON.parse(line);
+            if (data.type === "thinking") {
+              if (!detailsEl) {
+                detailsEl = document.createElement("details");
+                detailsEl.open = true;
+                detailsEl.innerHTML = `<summary>🧠 SWL-01 Thinking...</summary><div class="think-text"></div>`;
+                thinkEl = detailsEl.querySelector(".think-text");
+                botDiv.appendChild(detailsEl);
+              }
+              fullThink += data.text;
+              thinkEl.textContent = fullThink;
+              thinkEl.scrollTop = thinkEl.scrollHeight;
+            } else if (data.type === "error") {
+              botDiv.textContent = "API Error: " + data.text;
+            } else if (data.type === "exec") {
+              execLogs.push(data);
+              appendExecCard(botDiv, data);
+            } else if (data.type === "answer") {
+              if (detailsEl) detailsEl.open = false;
+              if (!mdBox) {
+                mdBox = document.createElement("div"); mdBox.className = "md";
+                botDiv.appendChild(mdBox);
+              }
+              fullReply += data.text;
+              mdBox.innerHTML = marked.parse(
+                fullReply
+                  .replace(/<<<WRITE_FILE:[^>]+>>>[\s\S]*?(<<<END_FILE>>>|$)/g, "\n*✍️ Building file...*\n")
+                  .replace(/<<<DEVICE_CMD:[^>]+>>>/g, "\n*📡 Preparing ESP32/TV command...*\n")
+              );
+            }
+            chatEl.scrollTop = chatEl.scrollHeight;
+          }
+        }
+        if (fullReply) {
+          applyAgentDirectives(fullReply, true);
+          history.push({ role: "assistant", content: fullReply, thinking: fullThink, execs: execLogs });
+          localStorage.setItem("swl_hist", JSON.stringify(history));
+          renderChat();
+        }
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          botDiv.textContent = "Error: " + err.message;
+          history.pop();
+        }
+      } finally {
+        abortCtrl = null;
+        btn.textContent = "Run";
+        btn.classList.remove("stop");
+      }
+    });
+
+    checkAuth();
+    loadNodes();
+    renderChat();
+  </script>
+</body>
+</html>

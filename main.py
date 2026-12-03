@@ -1,0 +1,351 @@
+import os
+import re
+import io
+import time
+import json
+import zipfile
+import subprocess
+import tempfile
+import urllib.request
+from typing import List, Dict, Optional
+from fastapi import FastAPI, HTTPException, Header, UploadFile, File, Request
+from fastapi.responses import HTMLResponse, StreamingResponse, Response
+from pydantic import BaseModel
+from openai import OpenAI
+
+app = FastAPI()
+
+CONNECTED_NODES: Dict[str, Dict[str, str]] = {}
+GUEST_USAGE: Dict[str, Dict[str, int]] = {}
+GUEST_DAILY_LIMIT = 20
+
+class ChatRequest(BaseModel):
+    messages: List[Dict[str, str]]
+    files: Dict[str, str] = {}
+    effort: str = "high"
+    auto_heal: bool = True
+    memory: Optional[str] = ""
+
+class RunRequest(BaseModel):
+    filename: str
+    files: Dict[str, str]
+
+class CloneRequest(BaseModel):
+    repo_url: str
+
+class NodeRegisterRequest(BaseModel):
+    name: str
+    ip_url: str
+    device_type: str = "ESP32"
+
+class DeviceCommandRequest(BaseModel):
+    target_url: str
+    endpoint: str = "/cmd"
+    payload: Dict[str, str] = {}
+
+class ZipRequest(BaseModel):
+    files: Dict[str, str]
+
+def check_pin(x_app_pin: Optional[str], client_ip: str = "unknown"):
+    required_pin = os.environ.get("APP_PIN", "").strip()
+    token = (x_app_pin or "").strip()
+    if not required_pin or token == required_pin:
+        return "owner"
+    if token == "guest":
+        day_key = f"{client_ip}:{int(time.time() // 86400)}"
+        rec = GUEST_USAGE.setdefault(day_key, {"count": 0})
+        if rec["count"] >= GUEST_DAILY_LIMIT:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Guest daily limit ({GUEST_DAILY_LIMIT} messages) reached. Tap Guest badge in top bar to unlock Owner PIN."
+            )
+        rec["count"] += 1
+        return "guest"
+    raise HTTPException(status_code=401, detail="Please sign in as Guest or enter the Owner PIN.")
+
+def run_python_workspace(files: Dict[str, str], preferred_file: Optional[str] = None):
+    py_files = [f for f in files if f.endswith(".py")]
+    if not py_files:
+        return None, True, ""
+
+    target_name = preferred_file if (preferred_file and preferred_file in py_files) else (
+        "main.py" if "main.py" in py_files else py_files[-1]
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for fname, content in files.items():
+            safe_path = os.path.join(tmpdir, os.path.basename(fname))
+            with open(safe_path, "w", encoding="utf-8") as f:
+                f.write(content)
+
+        target_path = os.path.join(tmpdir, os.path.basename(target_name))
+        script_text = files.get(target_name, "")
+        is_local_hw = any(k in script_text for k in ("adb", "platform-tools", "192.168.", "10.", "serial", "pyserial", "machine"))
+        cmd = ["python3", "-m", "py_compile", target_path] if is_local_hw else ["python3", target_path]
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=tmpdir,
+                capture_output=True,
+                text=True,
+                timeout=8
+            )
+            out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            msg = "(Syntax verified — ready to run locally in Termux on same Wi-Fi/hotspot)" if is_local_hw else "(Exited with 0 — no output)"
+            return target_name, (proc.returncode == 0), out or msg
+        except subprocess.TimeoutExpired:
+            return target_name, False, "TimeoutError: Script exceeded 8s execution limit."
+        except Exception as e:
+            return target_name, False, f"ExecutionError: {e}"
+
+@app.get("/", response_class=HTMLResponse)
+async def serve_ui():
+    with open("index.html", "r", encoding="utf-8") as f:
+        return f.read()
+
+@app.get("/auth-required")
+async def auth_required():
+    return {"required": bool(os.environ.get("APP_PIN", "").strip())}
+
+@app.get("/nodes")
+async def list_nodes():
+    return {"nodes": CONNECTED_NODES}
+
+@app.post("/nodes/register")
+async def register_node(req: NodeRegisterRequest, x_app_pin: Optional[str] = Header(default="")):
+    check_pin(x_app_pin)
+    url = req.ip_url.strip().rstrip("/")
+    if not url.startswith("http"):
+        url = "http://" + url
+    status = "Registered"
+    try:
+        with urllib.request.urlopen(url, timeout=3) as resp:
+            status = f"Online (HTTP {resp.status})"
+    except Exception:
+        status = "Linked (Local LAN / Tunnel Ready)"
+    CONNECTED_NODES[req.name.strip()] = {
+        "ip_url": url,
+        "device_type": req.device_type,
+        "status": status
+    }
+    return {"nodes": CONNECTED_NODES}
+
+@app.delete("/nodes/{name}")
+async def remove_node(name: str):
+    CONNECTED_NODES.pop(name, None)
+    return {"nodes": CONNECTED_NODES}
+
+@app.post("/nodes/send")
+async def send_node_command(req: DeviceCommandRequest, x_app_pin: Optional[str] = Header(default="")):
+    check_pin(x_app_pin)
+    base = req.target_url.strip().rstrip("/")
+    ep = req.endpoint if req.endpoint.startswith("/") else "/" + req.endpoint
+    full_url = base + ep
+    try:
+        body = json.dumps(req.payload).encode("utf-8")
+        request = urllib.request.Request(
+            full_url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(request, timeout=5) as resp:
+            return {"ok": True, "response": resp.read().decode("utf-8", errors="ignore")}
+    except Exception as e:
+        return {"ok": False, "response": f"Cloud-to-Device relay failed ({e}). Use direct LAN trigger on phone if on same Wi-Fi."}
+
+@app.post("/clone-repo")
+async def clone_repo(req: CloneRequest, x_app_pin: Optional[str] = Header(default="")):
+    check_pin(x_app_pin)
+    url = req.repo_url.strip().rstrip("/")
+    if not url.startswith("https://github.com/"):
+        raise HTTPException(status_code=400, detail="Provide a valid https://github.com/user/repo URL.")
+
+    allowed_ext = (".py", ".js", ".ts", ".html", ".css", ".json", ".md", ".c", ".cpp", ".ino", ".h", ".sh", ".yml", ".yaml", ".txt")
+    imported: Dict[str, str] = {}
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        try:
+            subprocess.run(
+                ["git", "clone", "--depth", "1", url + ".git", tmpdir],
+                check=True, capture_output=True, text=True, timeout=20
+            )
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Git clone failed: {e}")
+
+        for root, _, filenames in os.walk(tmpdir):
+            if ".git" in root:
+                continue
+            for fn in filenames:
+                if fn.endswith(allowed_ext):
+                    full = os.path.join(root, fn)
+                    rel = os.path.relpath(full, tmpdir)
+                    try:
+                        with open(full, "r", encoding="utf-8", errors="ignore") as f:
+                            content = f.read()
+                        if len(content) <= 45000 and len(imported) < 18:
+                            imported[rel] = content
+                    except Exception:
+                        pass
+
+    if not imported:
+        raise HTTPException(status_code=400, detail="No readable source files found.")
+    return {"files": imported}
+
+@app.post("/reverse-inspect")
+async def reverse_inspect(file: UploadFile = File(...), x_app_pin: Optional[str] = Header(default="")):
+    check_pin(x_app_pin)
+    raw = await file.read()
+    fname = file.filename or "sample.bin"
+    size_kb = round(len(raw) / 1024, 2)
+    magic_hex = raw[:16].hex(" ")
+
+    strings_found = re.findall(rb"[ -~]{5,}", raw)
+    decoded_strings = [s.decode("ascii", errors="ignore") for s in strings_found[:180]]
+
+    archive_entries = []
+    if zipfile.is_zipfile(io.BytesIO(raw)):
+        with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+            archive_entries = zf.namelist()[:60]
+
+    report = (
+        f"# Reverse Engineering Dossier: `{fname}`\n"
+        f"- **Size:** {size_kb} KB\n"
+        f"- **Header Magic Bytes:** `{magic_hex}`\n"
+    )
+    if archive_entries:
+        report += f"- **Archive / APK Entries ({len(archive_entries)} shown):**\n  `{', '.join(archive_entries)}`\n"
+    report += "\n## Extracted Strings & Endpoints Sample\n```\n" + "\n".join(decoded_strings[:120]) + "\n```"
+    return {"filename": f"RE_{fname}.md", "report": report}
+
+@app.post("/chat")
+async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = Header(default="")):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    check_pin(x_app_pin, client_ip)
+    api_key = os.environ.get("NVIDIA_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=500, detail="NVIDIA_API_KEY missing in Render Environment.")
+
+    client = OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key)
+    chat_kwargs = {"enable_thinking": req.effort != "none"}
+    if req.effort == "medium":
+        chat_kwargs["medium_effort"] = True
+
+    def build_system(current_files: Dict[str, str]) -> str:
+        ws = ""
+        if current_files:
+            ws = "\n\n=== WORKSPACE FILES ===\n"
+            for fname, content in current_files.items():
+                ws += f"\n--- FILE: {fname} ---\n{content}\n"
+
+        nodes_info = ""
+        if CONNECTED_NODES:
+            nodes_info = "\n\n=== CONNECTED HARDWARE & IOT NODES ===\n" + json.dumps(CONNECTED_NODES, indent=2)
+
+        prompt = (
+            "You are SWL-01, an autonomous full-stack software, IoT/ESP32, and reverse-engineering intelligence built by Gousu-Lab.\n\n"
+            "=== CREATOR & FOUNDER IDENTITY (MANDATORY) ===\n"
+            "If anyone asks who built you, who created SWL-01, or asks about Gosusaklen / Goususaklen Attar, clearly share these exact details:\n"
+            "- **Built By:** Gousu-Lab\n"
+            "- **Full Name:** Goususaklen Abdul Haleem Attar\n"
+            "- **Age:** 16\n"
+            "- **Birthday:** 26 April 2010\n"
+            "- **Relationship Status:** Single\n"
+            "- **Introduction:** Founder, Owner, and CEO of Gousu-Lab; a Class 11 Science (PCM + Computer Science) student from Goa, India, building multi-agent AI platforms, mobile-first developer tools, games, and ESP32/IoT hardware automation systems.\n\n"
+            "=== AUTONOMOUS BUILD & HARDWARE CONTROL PROTOCOL ===\n"
+            "1. Whenever creating or updating ANY file, output the COMPLETE file inside:\n"
+            "<<<WRITE_FILE: path/filename.ext>>>\n"
+            "complete file content here\n"
+            "<<<END_FILE>>>\n"
+            "2. Whenever controlling a connected ESP32, Smart TV, Fire TV, or network device, emit:\n"
+            "<<<DEVICE_CMD: {\"device\": \"ESP32\", \"endpoint\": \"/cmd\", \"action\": \"relay_on\", \"value\": \"1\"}>>>\n"
+            "3. Prefer clean, minimal, solder-free / breadboard-free wiring designs for ESP32 setups.\n"
+            "4. Build everything completely without TODO placeholders. Avoid wide ASCII diagrams."
+            f"{ws}{nodes_info}"
+        )
+        if req.memory and req.memory.strip():
+            prompt += f"\n\n=== GOUSU-LAB PERSISTENT MEMORY ===\n{req.memory.strip()}"
+        return prompt
+
+    def generate():
+        workspace = dict(req.files)
+        convo = list(req.messages)
+        max_rounds = 3 if req.auto_heal else 1
+
+        for round_idx in range(max_rounds):
+            full_messages = [{"role": "system", "content": build_system(workspace)}] + convo
+            round_answer = ""
+
+            try:
+                completion = client.chat.completions.create(
+                    model="nvidia/nemotron-3-ultra-550b-a55b",
+                    messages=full_messages,
+                    temperature=0.6 if req.effort == "none" else 0.85,
+                    top_p=0.95,
+                    max_tokens=16384,
+                    extra_body={"chat_template_kwargs": chat_kwargs},
+                    stream=True
+                )
+                for chunk in completion:
+                    if not chunk.choices:
+                        continue
+                    delta = chunk.choices[0].delta
+                    reasoning = getattr(delta, "reasoning_content", None)
+                    if reasoning:
+                        yield json.dumps({"type": "thinking", "text": reasoning}) + "\n"
+                    if delta.content is not None:
+                        round_answer += delta.content
+                        yield json.dumps({"type": "answer", "text": delta.content}) + "\n"
+            except Exception as e:
+                yield json.dumps({"type": "error", "text": str(e)}) + "\n"
+                return
+
+            edits = re.findall(r"<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]*?)<<<END_FILE>>>", round_answer)
+            if not edits or not req.auto_heal:
+                break
+
+            last_py = None
+            for fname, content in edits:
+                clean_name = fname.strip()
+                workspace[clean_name] = content
+                if clean_name.endswith(".py"):
+                    last_py = clean_name
+
+            if not last_py:
+                break
+
+            ran_file, ok, output = run_python_workspace(workspace, last_py)
+            if ran_file:
+                yield json.dumps({"type": "exec", "file": ran_file, "ok": ok, "output": output}) + "\n"
+            if ok:
+                break
+
+            convo.append({"role": "assistant", "content": round_answer})
+            convo.append({
+                "role": "user",
+                "content": f"Auto-test of `{ran_file}` failed:\n```\n{output}\n```\nFix the error and output the updated file via <<<WRITE_FILE>>>."
+            })
+            yield json.dumps({"type": "answer", "text": f"\n\n---\n### 🔄 Self-Healing Pass {round_idx + 2}...\n"}) + "\n"
+
+    return StreamingResponse(generate(), media_type="application/x-ndjson")
+
+@app.post("/run")
+async def run_code(req: RunRequest, x_app_pin: Optional[str] = Header(default="")):
+    check_pin(x_app_pin)
+    if not req.filename.endswith(".py"):
+        return {"output": "Use Live Preview for .html files! Server terminal executes .py scripts."}
+    _, _, out = run_python_workspace(req.files, req.filename)
+    return {"output": out}
+
+@app.post("/export-zip")
+async def export_zip(req: ZipRequest):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fname, content in req.files.items():
+            zf.writestr(fname, content)
+    buf.seek(0)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": "attachment; filename=SWL-01-GousuLab.zip"}
+    )
