@@ -3,291 +3,332 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0b0f0c" />
-  <title>SWL-01 // Built by Gousu-Lab</title>
+  <meta name="theme-color" content="#0a0e0b" />
+  <title>SWL-01 • Gousu-Lab</title>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
   <style>
     :root, [data-theme="nvidia"] {
-      --bg: #080c09;
-      --bg-img: radial-gradient(circle at 20% 20%, rgba(118,185,0,0.18), transparent 45%),
-                linear-gradient(rgba(118,185,0,0.05) 1px, transparent 1px),
-                linear-gradient(90deg, rgba(118,185,0,0.05) 1px, transparent 1px);
-      --bg-size: cover, 26px 26px, 26px 26px;
-      --surface: rgba(16, 23, 18, 0.92);
-      --surface2: rgba(27, 38, 30, 0.95);
-      --border: #263829;
-      --text: #ecfdf5;
-      --muted: #86efac;
+      --bg: #090d0a;
+      --surface: #111713;
+      --surface2: #18211b;
+      --border: #233027;
+      --text: #eef7f0;
+      --muted: #8fa896;
       --accent: #76b900;
-      --accent-text: #050805;
-      --user-bg: #1e3a1e;
-      --user-text: #ffffff;
-      --radius: 12px;
+      --accent-text: #060a04;
+      --user-bg: #1c3320;
+      --user-text: #f4fbf5;
     }
     [data-theme="cute"] {
-      --bg: #fff5f8;
-      --bg-img: radial-gradient(circle at 80% 10%, #ffd6e7 0%, transparent 45%),
-                radial-gradient(circle at 15% 85%, #e0f2fe 0%, transparent 50%);
-      --bg-size: cover;
-      --surface: rgba(255, 255, 255, 0.92);
-      --surface2: #ffe4ee;
-      --border: #f9a8d4;
-      --text: #4a154b;
-      --muted: #be185d;
-      --accent: #ec4899;
+      --bg: #fdf8fa;
+      --surface: #ffffff;
+      --surface2: #fceef4;
+      --border: #f3d1e0;
+      --text: #3b1730;
+      --muted: #9d5b7c;
+      --accent: #e11d74;
       --accent-text: #ffffff;
-      --user-bg: linear-gradient(135deg, #f472b6, #c084fc);
-      --user-text: #ffffff;
-      --radius: 22px;
+      --user-bg: #fce7f3;
+      --user-text: #3b1730;
     }
     [data-theme="nature"] {
-      --bg: #071710;
-      --bg-img: linear-gradient(rgba(5, 20, 13, 0.68), rgba(5, 20, 13, 0.82)),
-                url("https://upload.wikimedia.org/wikipedia/commons/thumb/1/1a/24701-nature-natural-beauty.jpg/1280px-24701-nature-natural-beauty.jpg");
-      --bg-size: cover;
-      --surface: rgba(10, 31, 22, 0.84);
-      --surface2: rgba(20, 54, 38, 0.9);
-      --border: rgba(52, 211, 153, 0.35);
-      --text: #ecfdf5;
-      --muted: #6ee7b7;
-      --accent: #facc15;
-      --accent-text: #062114;
-      --user-bg: #065f46;
+      --bg: #08120e;
+      --surface: #0e1d17;
+      --surface2: #152b22;
+      --border: #214033;
+      --text: #eaf6f0;
+      --muted: #82b39c;
+      --accent: #eab308;
+      --accent-text: #0a140f;
+      --user-bg: #133829;
       --user-text: #ffffff;
-      --radius: 14px;
     }
     [data-theme="sky"] {
-      --bg: #0c4a6e;
-      --bg-img: linear-gradient(rgba(12, 74, 110, 0.45), rgba(3, 105, 161, 0.65)),
-                url("https://upload.wikimedia.org/wikipedia/commons/thumb/6/6b/Cumulus_clouds_in_fair_weather.jpeg/1280px-Cumulus_clouds_in_fair_weather.jpeg");
-      --bg-size: cover;
-      --surface: rgba(240, 249, 255, 0.88);
-      --surface2: rgba(224, 242, 254, 0.95);
-      --border: rgba(2, 132, 199, 0.35);
-      --text: #0c4a6e;
-      --muted: #0369a1;
+      --bg: #f4f9fd;
+      --surface: #ffffff;
+      --surface2: #e8f3fb;
+      --border: #cce2f2;
+      --text: #0f2d42;
+      --muted: #4b7491;
       --accent: #0284c7;
       --accent-text: #ffffff;
-      --user-bg: #0284c7;
-      --user-text: #ffffff;
-      --radius: 18px;
+      --user-bg: #e0f2fe;
+      --user-text: #0c3552;
     }
     [data-theme="space"] {
-      --bg: #03030c;
-      --bg-img: linear-gradient(rgba(3, 3, 14, 0.65), rgba(3, 3, 14, 0.82)),
-                url("https://upload.wikimedia.org/wikipedia/commons/thumb/b/b1/Pillars_of_creation_2014_HST_WFC3-UVIS_full_res_denoised.jpg/1024px-Pillars_of_creation_2014_HST_WFC3-UVIS_full_res_denoised.jpg");
-      --bg-size: cover;
-      --surface: rgba(11, 13, 34, 0.85);
-      --surface2: rgba(24, 27, 64, 0.92);
-      --border: rgba(129, 140, 248, 0.38);
-      --text: #eef2ff;
-      --muted: #a5b4fc;
+      --bg: #070812;
+      --surface: #0f1122;
+      --surface2: #171a33;
+      --border: #262b4d;
+      --text: #eef0ff;
+      --muted: #8c95c7;
       --accent: #38bdf8;
-      --accent-text: #030712;
-      --user-bg: linear-gradient(135deg, #312e81, #4338ca);
+      --accent-text: #040914;
+      --user-bg: #1e244d;
       --user-text: #ffffff;
-      --radius: 14px;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body {
-      background-color: var(--bg);
-      background-image: var(--bg-img);
-      background-size: var(--bg-size);
-      background-position: center;
+      background: var(--bg);
       color: var(--text);
       display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
-      transition: background 0.35s ease, color 0.25s ease;
+      transition: background 0.2s ease, color 0.2s ease;
     }
 
+    /* SINGLE MINIMAL HEADER */
     header {
-      padding: 7px 9px; background: var(--surface); backdrop-filter: blur(14px);
+      height: 52px; padding: 0 12px; background: var(--surface);
       border-bottom: 1px solid var(--border);
-      display: flex; justify-content: space-between; align-items: center; gap: 4px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-shrink: 0;
     }
-    .brand-wrap { display: flex; flex-direction: column; min-width: 0; }
-    .brand { font-weight: 900; font-size: 13.5px; letter-spacing: 0.3px; display: flex; align-items: center; gap: 4px; }
-    .brand span { color: var(--accent); font-family: monospace; }
-    .sub-brand { font-size: 9px; color: var(--muted); font-weight: 800; letter-spacing: 0.4px; }
+    .brand { display: flex; align-items: center; gap: 7px; font-weight: 800; font-size: 15px; letter-spacing: -0.2px; }
+    .brand-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+    .brand small { font-size: 10px; font-weight: 600; color: var(--muted); letter-spacing: 0.4px; }
 
-    .tabs { display: flex; background: var(--surface2); padding: 2px; border-radius: 9px; border: 1px solid var(--border); }
-    .tab { padding: 4px 7px; border-radius: 7px; font-size: 11px; font-weight: 700; border: none; background: transparent; color: var(--muted); cursor: pointer; }
-    .tab.active { background: var(--accent); color: var(--accent-text); }
+    .tabs { display: flex; background: var(--bg); padding: 3px; border-radius: 10px; border: 1px solid var(--border); }
+    .tab {
+      padding: 5px 10px; border-radius: 7px; font-size: 12px; font-weight: 600;
+      border: none; background: transparent; color: var(--muted); cursor: pointer; transition: 0.15s;
+    }
+    .tab.active { background: var(--surface2); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
 
     .icon-btn {
       background: var(--surface2); border: 1px solid var(--border); color: var(--text);
-      padding: 5px 7px; border-radius: 8px; font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+      padding: 6px 10px; border-radius: 9px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
     }
+    .icon-btn:active { transform: scale(0.97); }
 
-    .theme-bar {
-      display: flex; gap: 5px; padding: 5px 10px; background: var(--surface); backdrop-filter: blur(12px);
-      border-bottom: 1px solid var(--border); overflow-x: auto; align-items: center;
+    /* SETTINGS DRAWER */
+    .drawer {
+      display: none; flex-direction: column; gap: 10px; padding: 12px 14px;
+      background: var(--surface); border-bottom: 1px solid var(--border);
     }
+    .drawer.open { display: flex; }
+    .drawer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .drawer-label { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .theme-pills { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
     .t-chip {
-      padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 700;
-      border: 1px solid var(--border); background: var(--surface2); color: var(--text); cursor: pointer; white-space: nowrap;
+      padding: 5px 10px; border-radius: 8px; font-size: 11.5px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--bg); color: var(--muted); cursor: pointer; white-space: nowrap;
     }
     .t-chip.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 
-    .view { display: none; flex: 1; flex-direction: column; overflow: hidden; }
+    /* VIEWS */
+    .view { display: none; flex: 1; flex-direction: column; overflow: hidden; position: relative; }
     .view.active { display: flex; }
 
-    #chat { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
-    .msg {
-      max-width: 96%; padding: 11px 14px; border-radius: var(--radius);
-      line-height: 1.5; font-size: 14.5px; word-wrap: break-word; backdrop-filter: blur(12px);
+    /* CHAT CANVAS */
+    #chat { flex: 1; overflow-y: auto; padding: 16px 14px 24px; display: flex; flex-direction: column; gap: 16px; }
+    .msg { max-width: 100%; font-size: 14.5px; line-height: 1.6; word-wrap: break-word; }
+    .user {
+      align-self: flex-end; max-width: 85%; background: var(--user-bg); color: var(--user-text);
+      padding: 10px 14px; border-radius: 16px 16px 4px 16px; border: 1px solid var(--border); white-space: pre-wrap;
     }
-    .user { align-self: flex-end; background: var(--user-bg); color: var(--user-text); border-bottom-right-radius: 4px; white-space: pre-wrap; }
-    .bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 4px; width: 100%; }
+    .bot {
+      align-self: flex-start; width: 100%; background: var(--surface);
+      padding: 14px 16px; border-radius: 16px; border: 1px solid var(--border);
+    }
 
+    /* MARKDOWN, MATH & TABLES */
+    .md h1, .md h2, .md h3 { margin: 12px 0 6px; font-weight: 700; line-height: 1.3; }
+    .md h1 { font-size: 17px; } .md h2 { font-size: 15.5px; } .md h3 { font-size: 14.5px; }
+    .md p { margin-bottom: 10px; } .md p:last-child { margin-bottom: 0; }
+    .md ul, .md ol { margin: 6px 0 10px 20px; }
+    .md li { margin-bottom: 4px; }
+    .md code { background: var(--surface2); padding: 2px 6px; border-radius: 5px; font-family: ui-monospace, monospace; font-size: 12.5px; }
+    .table-wrap { overflow-x: auto; margin: 10px 0; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); }
+    .md table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 340px; }
+    .md th, .md td { padding: 9px 11px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    .md tr:last-child td { border-bottom: none; }
+    .md th { background: var(--surface2); color: var(--accent); font-weight: 700; font-size: 12px; }
+    .code-wrap { position: relative; margin: 10px 0; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
+    .code-wrap pre { overflow-x: auto; padding: 12px; background: #0d1117; color: #e6edf3; font-size: 12.5px; line-height: 1.45; }
+    .copy-code { position: absolute; top: 7px; right: 7px; background: #21262d; color: #e6edf3; border: 1px solid #30363d; padding: 3px 8px; border-radius: 6px; font-size: 11px; cursor: pointer; }
+    .katex { font-size: 1.02em; }
+
+    /* ACTION CARDS */
     .file-card {
-      display: flex; justify-content: space-between; align-items: center; gap: 8px;
-      background: var(--surface2); border: 1px solid var(--accent); border-radius: 10px;
-      padding: 8px 10px; margin: 8px 0; font-family: monospace; font-size: 12.5px;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      background: var(--surface2); border: 1px solid var(--border); border-radius: 10px;
+      padding: 9px 12px; margin: 8px 0; font-family: ui-monospace, monospace; font-size: 12.5px;
     }
-    .file-card button { background: var(--accent); color: var(--accent-text); border: none; padding: 4px 9px; border-radius: 6px; font-weight: 800; font-size: 11.5px; cursor: pointer; }
-    .exec-card { background: rgba(0,0,0,0.45); border-left: 3px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin: 8px 0; font-family: monospace; font-size: 12px; color: #e2e8f0; }
+    .file-card button { background: var(--accent); color: var(--accent-text); border: none; padding: 5px 11px; border-radius: 7px; font-weight: 700; font-size: 11.5px; cursor: pointer; }
+    .exec-card { background: var(--bg); border-left: 3px solid var(--accent); border-radius: 8px; padding: 9px 12px; margin: 8px 0; font-family: ui-monospace, monospace; font-size: 12px; }
     .exec-card.fail { border-left-color: #ef4444; }
-    .exec-out { margin-top: 4px; white-space: pre-wrap; max-height: 110px; overflow-y: auto; }
+    .exec-out { margin-top: 5px; white-space: pre-wrap; max-height: 120px; overflow-y: auto; opacity: 0.9; }
 
-    .md h1, .md h2, .md h3 { margin: 9px 0 5px; font-weight: 800; }
-    .md h1 { font-size: 16.5px; } .md h2 { font-size: 15px; } .md h3 { font-size: 14px; }
-    .md p { margin-bottom: 8px; } .md ul, .md ol { margin: 5px 0 8px 18px; }
-    .md code { background: rgba(0,0,0,0.25); padding: 2px 5px; border-radius: 5px; font-family: monospace; font-size: 12.5px; }
-    .table-wrap { overflow-x: auto; margin: 8px 0; border-radius: 8px; border: 1px solid var(--border); }
-    .md table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 360px; }
-    .md th, .md td { padding: 7px 9px; border-bottom: 1px solid var(--border); text-align: left; }
-    .md th { background: var(--surface2); color: var(--accent); }
-    .code-wrap { position: relative; margin: 8px 0; border-radius: 8px; overflow: hidden; border: 1px solid #30363d; }
-    .code-wrap pre { overflow-x: auto; padding: 10px; background: #0d1117; color: #e6edf3; font-size: 12.5px; white-space: pre; }
-    .copy-code { position: absolute; top: 5px; right: 5px; background: #21262d; color: #fff; border: 1px solid #30363d; padding: 2px 7px; border-radius: 5px; font-size: 11px; cursor: pointer; }
+    details { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; font-size: 12.5px; }
+    summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+    .think-text { margin-top: 6px; white-space: pre-wrap; max-height: 140px; overflow-y: auto; font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--muted); }
 
-    details { background: rgba(0,0,0,0.22); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; margin-bottom: 8px; font-size: 12.5px; }
-    summary { cursor: pointer; font-weight: 700; color: var(--accent); }
-    .think-text { margin-top: 5px; white-space: pre-wrap; max-height: 140px; overflow-y: auto; font-family: monospace; font-size: 11.5px; opacity: 0.85; }
+    /* SLASH POPUP & CLEAN INPUT BAR */
+    .slash-menu {
+      display: none; position: absolute; bottom: 64px; left: 12px; right: 12px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 6px; gap: 6px; flex-wrap: wrap; box-shadow: 0 8px 24px rgba(0,0,0,0.45); z-index: 20;
+    }
+    .slash-menu.open { display: flex; }
+    .slash-chip {
+      background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+      font-family: ui-monospace, monospace; font-size: 12px; padding: 6px 10px; border-radius: 8px; cursor: pointer;
+    }
 
-    .slash-bar { display: flex; gap: 6px; padding: 6px 10px; background: var(--surface); border-top: 1px solid var(--border); overflow-x: auto; }
-    .slash-chip { background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-family: monospace; font-size: 11.5px; padding: 4px 9px; border-radius: 99px; white-space: nowrap; cursor: pointer; }
-    form { display: flex; gap: 6px; padding: 8px 10px; background: var(--surface); backdrop-filter: blur(14px); border-top: 1px solid var(--border); align-items: center; }
-    input[type="text"], input[type="password"], select { flex: 1; padding: 10px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-size: 14px; outline: none; }
-    .send-btn { padding: 0 14px; height: 38px; border-radius: var(--radius); border: none; background: var(--accent); color: var(--accent-text); font-weight: 800; font-size: 13.5px; cursor: pointer; }
+    .input-dock { padding: 8px 12px 10px; background: var(--bg); border-top: 1px solid var(--border); }
+    form {
+      display: flex; gap: 6px; padding: 5px 6px; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 14px; align-items: center;
+    }
+    form:focus-within { border-color: var(--accent); }
+    .icon-trigger {
+      width: 34px; height: 34px; display: flex; align-items: center; justify-content: center;
+      border-radius: 9px; border: none; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer;
+    }
+    .icon-trigger:hover { background: var(--surface2); color: var(--text); }
+    form input[type="text"] {
+      flex: 1; padding: 8px 6px; border: none; background: transparent;
+      color: var(--text); font-size: 14.5px; outline: none; min-width: 0;
+    }
+    .send-btn {
+      padding: 0 14px; height: 34px; border-radius: 10px; border: none;
+      background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 13px; cursor: pointer;
+    }
     .send-btn.stop { background: #ef4444; color: #fff; }
+    .credit { text-align: center; font-size: 10px; color: var(--muted); margin-top: 6px; opacity: 0.75; }
 
-    .ws-toolbar { display: flex; gap: 6px; padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--border); overflow-x: auto; }
-    .file-pills { display: flex; gap: 6px; padding: 8px 10px; background: var(--surface2); border-bottom: 1px solid var(--border); overflow-x: auto; }
-    .f-pill { padding: 5px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-family: monospace; font-size: 12px; color: var(--text); cursor: pointer; white-space: nowrap; }
-    .f-pill.active { background: var(--accent); color: var(--accent-text); font-weight: 800; }
-    #editor { flex: 1; width: 100%; background: #0d1117; color: #e6edf3; border: none; padding: 12px; font-family: monospace; font-size: 13.5px; line-height: 1.45; resize: none; outline: none; }
-    #terminal { height: 135px; background: #05080f; border-top: 1px solid var(--border); padding: 10px; font-family: monospace; font-size: 12px; color: #4ade80; overflow-y: auto; white-space: pre-wrap; }
+    /* WORKSPACE & DEVICES */
+    .ws-toolbar { display: flex; gap: 6px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .file-pills { display: flex; gap: 6px; padding: 8px 12px; background: var(--bg); border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .f-pill { padding: 5px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+    .f-pill.active { background: var(--surface2); color: var(--accent); border-color: var(--accent); font-weight: 700; }
+    #editor { flex: 1; width: 100%; background: #0d1117; color: #e6edf3; border: none; padding: 14px; font-family: ui-monospace, monospace; font-size: 13.5px; line-height: 1.5; resize: none; outline: none; }
+    #terminal { height: 130px; background: #06090f; border-top: 1px solid var(--border); padding: 10px 12px; font-family: ui-monospace, monospace; font-size: 12px; color: #4ade80; overflow-y: auto; white-space: pre-wrap; }
 
-    .panel-box { padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-    .card { background: var(--surface); backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px; display: flex; flex-direction: column; gap: 8px; }
+    .panel-box { padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .card input, .card select, .modal-box input {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 13.5px; outline: none;
+    }
 
-    footer { text-align: center; font-size: 10px; padding: 4px; background: var(--surface); color: var(--muted); border-top: 1px solid var(--border); font-weight: 800; letter-spacing: 0.4px; }
-
-    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.78); display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+    /* MODALS */
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
     .modal-bg.open { display: flex; }
-    .modal-box { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 16px; padding: 16px; width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 10px; }
-    .modal-box textarea { width: 100%; height: 110px; background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 13.5px; }
+    .modal-box { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 16px; padding: 16px; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+    .modal-box textarea { width: 100%; height: 110px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 10px; font-size: 13.5px; outline: none; }
   </style>
 </head>
 <body>
 
   <header>
-    <div class="brand-wrap">
-      <div class="brand"><span>◈</span> SWL-01</div>
-      <div class="sub-brand">BY GOUSU-LAB</div>
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <span>SWL-01</span>
+      <small>GOUSU-LAB</small>
     </div>
     <div class="tabs">
       <button class="tab active" id="tabChat" onclick="switchTab('chat')">Agent</button>
       <button class="tab" id="tabCode" onclick="switchTab('code')">Files (<span id="fCount">1</span>)</button>
       <button class="tab" id="tabNet" onclick="switchTab('net')">Devices</button>
     </div>
-    <div style="display:flex; gap:4px; align-items:center;">
-      <button class="icon-btn" id="roleBadge" onclick="openAuthModal()" title="Switch Guest / Owner Mode">👤 Guest</button>
-      <button class="icon-btn" onclick="openMem()" title="Memory">🧠</button>
-    </div>
+    <button class="icon-btn" onclick="toggleDrawer()" title="Settings & Themes">⚙️</button>
   </header>
 
-  <div class="theme-bar">
-    <span style="font-size:10.5px; font-weight:800; opacity:0.8;">THEME:</span>
-    <button class="t-chip active" data-t="nvidia" onclick="setTheme('nvidia')">⚡ NVIDIA</button>
-    <button class="t-chip" data-t="cute" onclick="setTheme('cute')">🌸 Cute</button>
-    <button class="t-chip" data-t="nature" onclick="setTheme('nature')">🌿 NatGeo Nature</button>
-    <button class="t-chip" data-t="sky" onclick="setTheme('sky')">☁️ Blue Sky</button>
-    <button class="t-chip" data-t="space" onclick="setTheme('space')">🚀 NASA Space</button>
+  <!-- COLLAPSIBLE SETTINGS DRAWER -->
+  <div class="drawer" id="settingsDrawer">
+    <div class="drawer-row">
+      <span class="drawer-label">Theme</span>
+      <div class="theme-pills">
+        <button class="t-chip active" data-t="nvidia" onclick="setTheme('nvidia')">NVIDIA</button>
+        <button class="t-chip" data-t="space" onclick="setTheme('space')">Space</button>
+        <button class="t-chip" data-t="nature" onclick="setTheme('nature')">Nature</button>
+        <button class="t-chip" data-t="sky" onclick="setTheme('sky')">Sky</button>
+        <button class="t-chip" data-t="cute" onclick="setTheme('cute')">Cute</button>
+      </div>
+    </div>
+    <div class="drawer-row">
+      <button class="icon-btn" id="roleBadge" onclick="openAuthModal()">👤 Guest</button>
+      <button class="icon-btn" onclick="openMem()">🧠 Memory</button>
+      <button class="icon-btn" onclick="undoCheckpoint()">⏪ Undo File</button>
+      <button class="icon-btn" onclick="clearChat()">🗑 Clear Chat</button>
+    </div>
   </div>
 
   <!-- 1. AGENT VIEW -->
   <div class="view active" id="viewChat">
     <div id="chat"></div>
-    <div class="slash-bar">
-      <button class="slash-chip" onclick="useCmd('/build ')">/build</button>
-      <button class="slash-chip" onclick="useCmd('/esp32 ')">/esp32</button>
-      <button class="slash-chip" onclick="useCmd('/tv ')">/tv</button>
-      <button class="slash-chip" onclick="useCmd('/reverse ')">/reverse</button>
-      <button class="slash-chip" onclick="undoCheckpoint()">⏪ Undo</button>
-      <button class="slash-chip" onclick="clearChat()">/clear</button>
+
+    <div class="slash-menu" id="slashMenu">
+      <button type="button" class="slash-chip" onclick="useCmd('/build ')">/build</button>
+      <button type="button" class="slash-chip" onclick="useCmd('/esp32 ')">/esp32</button>
+      <button type="button" class="slash-chip" onclick="useCmd('/tv ')">/tv</button>
+      <button type="button" class="slash-chip" onclick="useCmd('/reverse ')">/reverse</button>
     </div>
-    <form id="form">
-      <label class="icon-btn" style="cursor:pointer;" title="Upload Code or APK/Binary">🔍<input type="file" id="reUp" hidden onchange="inspectBinary(event)" /></label>
-      <input id="input" type="text" placeholder="Ask SWL-01 to build or control devices..." autocomplete="off" />
-      <button id="btn" class="send-btn" type="submit">Run</button>
-    </form>
+
+    <div class="input-dock">
+      <form id="form">
+        <button type="button" class="icon-trigger" onclick="toggleSlash()" title="Commands">/</button>
+        <label class="icon-trigger" title="Inspect File">📎<input type="file" id="reUp" hidden onchange="inspectBinary(event)" /></label>
+        <input id="input" type="text" placeholder="Message SWL-01..." autocomplete="off" />
+        <button id="btn" class="send-btn" type="submit">Send</button>
+      </form>
+      <div class="credit">Built by Gousu-Lab • Goususaklen Abdul Haleem Attar</div>
+    </div>
   </div>
 
   <!-- 2. CODE WORKSPACE VIEW -->
   <div class="view" id="viewCode">
     <div class="ws-toolbar">
       <button class="icon-btn" onclick="createNewFile()">+ File</button>
-      <button class="icon-btn" style="background:var(--accent); color:var(--accent-text);" onclick="runCurrentFile()">▶ Run / Preview</button>
+      <button class="icon-btn" style="background:var(--accent); color:var(--accent-text);" onclick="runCurrentFile()">▶ Run</button>
       <button class="icon-btn" onclick="undoCheckpoint()">⏪ Undo</button>
       <button class="icon-btn" onclick="downloadZip()">⬇ Zip</button>
       <button class="icon-btn" onclick="deleteCurrentFile()">🗑</button>
     </div>
     <div class="file-pills" id="filePills"></div>
     <textarea id="editor" spellcheck="false" oninput="saveEditorContent()"></textarea>
-    <div id="terminal">$ SWL-01 Execution Console Ready.</div>
+    <div id="terminal">$ SWL-01 Ready.</div>
   </div>
 
   <!-- 3. DEVICES & GITHUB HUB -->
   <div class="view" id="viewNet">
     <div class="panel-box">
       <div class="card">
-        <div style="font-weight:800; font-size:14.5px;">🔌 Connect ESP32, Smart TV & Fire TV Hub</div>
+        <div style="font-weight:700; font-size:14.5px;">🔌 ESP32 & TV Hub</div>
         <select id="nodeType">
           <option value="ESP32 Hub (IR + Relay Master)">ESP32 Hub (IR + Relay Master)</option>
           <option value="Fire TV (ADB Bridge)">Fire TV (ADB Bridge)</option>
           <option value="Smart TV (IR / IP)">Smart TV (IR / IP)</option>
           <option value="Android / Termux Node">Android / Termux Node</option>
         </select>
-        <input type="text" id="nodeName" placeholder="Device Name (e.g., LivingRoom-ESP32 or FireTV)" />
+        <input type="text" id="nodeName" placeholder="Device Name (e.g., Room-ESP32)" />
         <input type="text" id="nodeIp" placeholder="IP or Tunnel URL (e.g., 192.168.1.50)" />
         <button class="send-btn" onclick="addNode()">+ Connect Device</button>
-        <div id="nodeList" style="display:flex; flex-direction:column; gap:6px; margin-top:6px;"></div>
-        <button class="icon-btn" style="margin-top:4px;" onclick="generateEsp32Hub()">⚡ Auto-Build ESP32 Master Hub Firmware</button>
+        <div id="nodeList" style="display:flex; flex-direction:column; gap:6px;"></div>
+        <button class="icon-btn" onclick="generateEsp32Hub()">⚡ Auto-Build ESP32 Firmware</button>
       </div>
 
       <div class="card">
-        <div style="font-weight:800; font-size:14.5px;">🐙 Auto-Install & Reverse-Engineer GitHub Repo</div>
+        <div style="font-weight:700; font-size:14.5px;">🐙 Clone GitHub Repository</div>
         <div style="display:flex; gap:6px;">
           <input type="text" id="repoUrl" placeholder="https://github.com/user/repo" />
           <button class="send-btn" onclick="cloneRepo()">Clone</button>
         </div>
-        <div id="cloneStatus" style="font-size:12px; font-family:monospace;"></div>
+        <div id="cloneStatus" style="font-size:12px; font-family:monospace; color:var(--muted);"></div>
       </div>
     </div>
   </div>
 
-  <footer>SWL-01 • BUILT BY GOUSU-LAB (GOSUSAKLEN ABDUL HALEEM ATTAR)</footer>
-
   <!-- MEMORY MODAL -->
   <div class="modal-bg" id="memModal">
     <div class="modal-box">
-      <div style="font-weight:800;">🧠 SWL-01 Persistent Memory</div>
-      <textarea id="memInput" placeholder="Store coding rules, ESP32 pinouts, TV/Fire TV IPs, or personal preferences..."></textarea>
+      <div style="font-weight:700;">🧠 Persistent Memory</div>
+      <textarea id="memInput" placeholder="Store coding rules, ESP32 pinouts, TV IPs, or preferences..."></textarea>
       <div style="display:flex; justify-content:flex-end; gap:8px;">
         <button class="icon-btn" onclick="document.getElementById('memModal').classList.remove('open')">Close</button>
         <button class="send-btn" onclick="saveMem()">Save</button>
@@ -299,7 +340,7 @@
   <div class="modal-bg" id="previewModal">
     <div class="modal-box" style="max-width:95vw; height:82dvh;">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong style="font-size:14px;">📱 Live Preview</strong>
+        <strong style="font-size:14px;">Live Preview</strong>
         <button class="icon-btn" onclick="document.getElementById('previewModal').classList.remove('open')">✕ Close</button>
       </div>
       <iframe id="previewFrame" style="flex:1; width:100%; border:1px solid var(--border); border-radius:8px; background:#fff;"></iframe>
@@ -309,14 +350,14 @@
   <!-- GUEST & OWNER SIGN-IN MODAL -->
   <div class="modal-bg" id="pinModal">
     <div class="modal-box">
-      <div style="font-weight:900; font-size:16px;">◈ Welcome to SWL-01</div>
-      <div style="font-size:12.5px; opacity:0.85;">Built by Gousu-Lab • Choose how you want to enter:</div>
+      <div style="font-weight:800; font-size:16px;">SWL-01 Access</div>
+      <div style="font-size:12.5px; color:var(--muted);">Built by Gousu-Lab • Choose access mode:</div>
       <button class="send-btn" style="width:100%;" onclick="enterAsGuest()">👤 Continue as Guest</button>
-      <div style="text-align:center; font-size:11px; opacity:0.65; margin:2px 0;">— OR OWNER UNLOCK —</div>
+      <div style="text-align:center; font-size:11px; color:var(--muted);">OR OWNER PIN</div>
       <input type="password" id="pinInput" placeholder="Enter Owner PIN..." />
       <div style="display:flex; gap:8px;">
         <button class="icon-btn" style="flex:1;" onclick="document.getElementById('pinModal').classList.remove('open')">Cancel</button>
-        <button class="send-btn" style="flex:1;" onclick="savePin()">👑 Unlock Owner</button>
+        <button class="send-btn" style="flex:1;" onclick="savePin()">👑 Unlock</button>
       </div>
     </div>
   </div>
@@ -334,6 +375,20 @@
     const chatEl = document.getElementById("chat");
     const editor = document.getElementById("editor");
     const terminal = document.getElementById("terminal");
+    const inputEl = document.getElementById("input");
+
+    function toggleDrawer() {
+      document.getElementById("settingsDrawer").classList.toggle("open");
+    }
+
+    function toggleSlash() {
+      document.getElementById("slashMenu").classList.toggle("open");
+    }
+
+    inputEl.addEventListener("input", () => {
+      if (inputEl.value === "/") document.getElementById("slashMenu").classList.add("open");
+      else if (!inputEl.value.startsWith("/")) document.getElementById("slashMenu").classList.remove("open");
+    });
 
     function setTheme(t) {
       document.documentElement.setAttribute("data-theme", t);
@@ -347,9 +402,7 @@
       const badge = document.getElementById("roleBadge");
       if (badge) badge.textContent = (p && p !== "guest") ? "👑 Owner" : "👤 Guest";
     }
-    function openAuthModal() {
-      document.getElementById("pinModal").classList.add("open");
-    }
+    function openAuthModal() { document.getElementById("pinModal").classList.add("open"); }
     function enterAsGuest() {
       localStorage.setItem("swl_pin", "guest");
       document.getElementById("pinModal").classList.remove("open");
@@ -357,9 +410,7 @@
     }
     function checkAuth() {
       updateRoleBadge();
-      if (!localStorage.getItem("swl_pin")) {
-        document.getElementById("pinModal").classList.add("open");
-      }
+      if (!localStorage.getItem("swl_pin")) document.getElementById("pinModal").classList.add("open");
     }
     function savePin() {
       const val = document.getElementById("pinInput").value.trim();
@@ -374,6 +425,7 @@
         document.getElementById("tab" + id[0].toUpperCase() + id.slice(1)).classList.toggle("active", id === t);
         document.getElementById("view" + id[0].toUpperCase() + id.slice(1)).classList.toggle("active", id === t);
       });
+      document.getElementById("settingsDrawer").classList.remove("open");
       if (t === "code") renderWorkspace();
       if (t === "net") loadNodes();
     }
@@ -388,9 +440,9 @@
     }
 
     function useCmd(cmd) {
-      const inp = document.getElementById("input");
-      inp.value = cmd + inp.value;
-      inp.focus();
+      inputEl.value = cmd + (inputEl.value === "/" ? "" : inputEl.value);
+      document.getElementById("slashMenu").classList.remove("open");
+      inputEl.focus();
     }
 
     function saveCheckpoint() {
@@ -406,12 +458,12 @@
       activeFile = Object.keys(files)[0] || "";
       syncFiles();
       renderWorkspace();
-      alert("⏪ Workspace restored!");
     }
 
     function clearChat() {
       history = [];
       localStorage.setItem("swl_hist", "[]");
+      document.getElementById("settingsDrawer").classList.remove("open");
       renderChat();
     }
 
@@ -491,8 +543,7 @@
 
     function generateEsp32Hub() {
       switchTab("chat");
-      document.getElementById("input").value =
-        "Build a complete, clean ESP32 Master IoT Hub firmware (esp32_hub.ino) + Python Fire TV ADB bridge (firetv_bridge.py) that connects via Wi-Fi HTTP POST /cmd to control Smart TVs (IR/CEC), Fire TV navigation/apps, and GPIO relays with minimal wiring.";
+      inputEl.value = "Build a complete, clean ESP32 Master IoT Hub firmware (esp32_hub.ino) + Python Fire TV ADB bridge (firetv_bridge.py) that connects via Wi-Fi HTTP POST /cmd to control Smart TVs (IR/CEC), Fire TV navigation/apps, and GPIO relays with minimal wiring.";
       document.getElementById("form").dispatchEvent(new Event("submit"));
     }
 
@@ -504,7 +555,7 @@
       Object.entries(cachedNodes).forEach(([name, info]) => {
         const div = document.createElement("div");
         div.className = "file-card";
-        div.innerHTML = `<div><strong>📡 ${name}</strong> (${info.device_type})<br><span style="font-size:11px;">${info.ip_url} • ${info.status}</span></div><button onclick="delNode('${name}')">✕</button>`;
+        div.innerHTML = `<div><strong>📡 ${name}</strong> (${info.device_type})<br><span style="font-size:11px;color:var(--muted);">${info.ip_url} • ${info.status}</span></div><button onclick="delNode('${name}')">✕</button>`;
         box.appendChild(div);
       });
     }
@@ -529,19 +580,16 @@
 
     async function triggerDeviceCmd(cmdObj, statusEl) {
       const entries = Object.entries(cachedNodes);
-      if (!entries.length) {
-        statusEl.textContent = "⚠️ No ESP32/TV node registered in 'Devices' tab yet.";
-        return;
-      }
+      if (!entries.length) { statusEl.textContent = "⚠️ No device added in Devices tab."; return; }
       const [name, info] = entries[0];
-      statusEl.textContent = `⏳ Sending to ${name} (${info.ip_url})...`;
+      statusEl.textContent = `⏳ Sending to ${name}...`;
       try {
         const direct = await fetch(info.ip_url + (cmdObj.endpoint || "/cmd"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(cmdObj)
         });
-        statusEl.textContent = `✅ Executed directly on ${name} (HTTP ${direct.status})`;
+        statusEl.textContent = `✅ Sent to ${name} (${direct.status})`;
       } catch (_) {
         const relay = await fetch("/nodes/send", {
           method: "POST",
@@ -556,7 +604,7 @@
       const url = document.getElementById("repoUrl").value.trim();
       const st = document.getElementById("cloneStatus");
       if (!url) return;
-      st.textContent = "⏳ Cloning repository into SWL-01 workspace...";
+      st.textContent = "⏳ Cloning repository...";
       const res = await fetch("/clone-repo", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
@@ -568,7 +616,7 @@
       Object.assign(files, data.files);
       activeFile = Object.keys(data.files)[0];
       syncFiles();
-      st.textContent = `✅ Imported ${Object.keys(data.files).length} files into SWL-01!`;
+      st.textContent = `✅ Imported ${Object.keys(data.files).length} files!`;
     }
 
     async function inspectBinary(e) {
@@ -587,8 +635,7 @@
       files[data.filename] = data.report;
       activeFile = data.filename;
       syncFiles();
-      document.getElementById("input").value = `Reverse engineer ${data.filename}: explain architecture, endpoints, security findings, and rebuild clean source code.`;
-      alert(`🔍 Extracted dossier into ${data.filename}! Tap Run.`);
+      inputEl.value = `Reverse engineer ${data.filename}: explain architecture, endpoints, security findings, and rebuild clean source code.`;
     }
 
     function applyAgentDirectives(rawText, commitToDisk = false) {
@@ -613,10 +660,20 @@
         if (commitToDisk) syncFiles();
         displayMd = displayMd.replace(fileRegex, (_, fn) => `\n> ✅ **Built File:** \`${fn.trim()}\`\n`);
       }
-      if (cmds.length > 0) {
-        displayMd = displayMd.replace(cmdRegex, "");
-      }
+      if (cmds.length > 0) displayMd = displayMd.replace(cmdRegex, "");
       return { displayMd, written, cmds };
+    }
+
+    function renderMathIn(el) {
+      if (typeof renderMathInElement === "function") {
+        renderMathInElement(el, {
+          delimiters: [
+            { left: "$$", right: "$$", display: true },
+            { left: "$", right: "$", display: false }
+          ],
+          throwOnError: false
+        });
+      }
     }
 
     function renderMarkdown(raw, commitToDisk = false) {
@@ -631,10 +688,12 @@
       temp.querySelectorAll("pre").forEach(pre => {
         const w = document.createElement("div"); w.className = "code-wrap";
         const b = document.createElement("button"); b.className = "copy-code"; b.textContent = "Copy";
-        b.onclick = () => { navigator.clipboard.writeText(pre.innerText); b.textContent = "Copied!"; setTimeout(() => b.textContent = "Copy", 1200); };
+        b.onclick = () => { navigator.clipboard.writeText(pre.innerText); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1200); };
         pre.parentNode.insertBefore(w, pre); w.appendChild(b); w.appendChild(pre);
         const c = pre.querySelector("code"); if (c) hljs.highlightElement(c);
       });
+
+      renderMathIn(temp);
 
       written.forEach(fn => {
         const card = document.createElement("div");
@@ -647,7 +706,7 @@
       cmds.forEach(cmd => {
         const card = document.createElement("div");
         card.className = "file-card";
-        card.innerHTML = `<div><strong>📡 ESP32 / TV Action:</strong> <code>${cmd.action || "trigger"}</code> (${cmd.device || "ESP32"})<div class="cmd-st" style="font-size:11px;margin-top:3px;">Ready to dispatch</div></div><button>Send Now</button>`;
+        card.innerHTML = `<div><strong>📡 Action:</strong> <code>${cmd.action || "trigger"}</code><div class="cmd-st" style="font-size:11px;color:var(--muted);margin-top:2px;">Ready</div></div><button>Send</button>`;
         const st = card.querySelector(".cmd-st");
         card.querySelector("button").onclick = () => triggerDeviceCmd(cmd, st);
         temp.appendChild(card);
@@ -658,7 +717,7 @@
     function appendExecCard(container, item) {
       const div = document.createElement("div");
       div.className = "exec-card" + (item.ok ? "" : " fail");
-      div.innerHTML = `<div><strong>${item.ok ? "✅ Auto-Test Passed" : "❌ Auto-Test Failed"}:</strong> <code>${item.file}</code></div><div class="exec-out"></div>`;
+      div.innerHTML = `<div><strong>${item.ok ? "✅ Passed" : "❌ Failed"}:</strong> <code>${item.file}</code></div><div class="exec-out"></div>`;
       div.querySelector(".exec-out").textContent = item.output;
       container.appendChild(div);
     }
@@ -667,7 +726,7 @@
       chatEl.innerHTML = "";
       syncFiles();
       if (history.length === 0) {
-        chatEl.innerHTML = `<div class="msg bot"><div class="md"><p><strong>◈ SWL-01</strong> — <em>Built by Gousu-Lab</em>.</p><p>Guest Sign-In is active (20 msgs/day). Tap <strong>👤 Guest</strong> in the top bar anytime to unlock Owner PIN.</p></div></div>`;
+        chatEl.innerHTML = `<div class="msg bot"><div class="md"><p><strong>SWL-01 Ready.</strong></p><p>Ask me to write code, solve physics/math, or control your ESP32 & TV nodes. Tap <strong>⚙️</strong> above for themes and Owner PIN.</p></div></div>`;
         return;
       }
       history.forEach(m => {
@@ -678,7 +737,7 @@
         } else {
           if (m.thinking) {
             const d = document.createElement("details");
-            d.innerHTML = `<summary>🧠 SWL-01 Reasoning</summary><div class="think-text"></div>`;
+            d.innerHTML = `<summary>Reasoning</summary><div class="think-text"></div>`;
             d.querySelector(".think-text").textContent = m.thinking;
             div.appendChild(d);
           }
@@ -697,51 +756,53 @@
       const btn = document.getElementById("btn");
       if (abortCtrl) { abortCtrl.abort(); abortCtrl = null; return; }
 
-      const inp = document.getElementById("input");
-      let text = inp.value.trim();
+      let text = inputEl.value.trim();
       if (!text) return;
+      document.getElementById("slashMenu").classList.remove("open");
 
       if (text.startsWith("/build ")) text = "Build a complete, production-ready project with all necessary files for: " + text.slice(7);
       if (text.startsWith("/esp32 ")) text = "Write complete solder-free ESP32 firmware and Python controller code for: " + text.slice(7);
       if (text.startsWith("/tv ")) text = "Generate ESP32 IR / Fire TV ADB control code and dispatch device command for: " + text.slice(4);
-      if (text.startsWith("/reverse ")) text = "Perform deep reverse-engineering and security audit on the workspace files/dossier: " + text.slice(9);
+      if (text.startsWith("/reverse ")) text = "Reverse engineer and analyze: " + text.slice(9);
 
-      saveCheckpoint();
+      inputEl.value = "";
       history.push({ role: "user", content: text });
       localStorage.setItem("swl_hist", JSON.stringify(history));
       renderChat();
 
-      inp.value = "";
-      btn.textContent = "Stop";
-      btn.classList.add("stop");
-
       const botDiv = document.createElement("div");
       botDiv.className = "msg bot";
-      botDiv.textContent = "SWL-01 building...";
+      botDiv.textContent = "Thinking...";
       chatEl.appendChild(botDiv);
       chatEl.scrollTop = chatEl.scrollHeight;
 
-      let detailsEl = null, thinkEl = null, mdBox = null;
-      let fullReply = "", fullThink = "", execLogs = [], buffer = "";
       abortCtrl = new AbortController();
+      btn.textContent = "Stop";
+      btn.classList.add("stop");
+
+      let buffer = "", fullReply = "", fullThink = "";
+      let detailsEl = null, thinkEl = null, mdBox = null;
+      const execLogs = [];
 
       try {
         const res = await fetch("/chat", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
           signal: abortCtrl.signal,
+          headers: {
+            "Content-Type": "application/json",
+            "X-App-Pin": localStorage.getItem("swl_pin") || "guest"
+          },
           body: JSON.stringify({
             messages: history.map(m => ({ role: m.role, content: m.content })),
             files,
-            effort: "high",
-            auto_heal: true,
-            memory: localStorage.getItem("swl_mem") || ""
+            memory: localStorage.getItem("swl_mem") || "",
+            nodes: cachedNodes
           })
         });
+
         if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          if (res.status === 401 || res.status === 429) document.getElementById("pinModal").classList.add("open");
-          throw new Error(err.detail || "Server error: " + res.status);
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || "HTTP " + res.status);
         }
 
         const reader = res.body.getReader();
@@ -762,7 +823,7 @@
               if (!detailsEl) {
                 detailsEl = document.createElement("details");
                 detailsEl.open = true;
-                detailsEl.innerHTML = `<summary>🧠 SWL-01 Thinking...</summary><div class="think-text"></div>`;
+                detailsEl.innerHTML = `<summary>Thinking...</summary><div class="think-text"></div>`;
                 thinkEl = detailsEl.querySelector(".think-text");
                 botDiv.appendChild(detailsEl);
               }
@@ -784,7 +845,7 @@
               mdBox.innerHTML = marked.parse(
                 fullReply
                   .replace(/<<<WRITE_FILE:[^>]+>>>[\s\S]*?(<<<END_FILE>>>|$)/g, "\n*✍️ Building file...*\n")
-                  .replace(/<<<DEVICE_CMD:[^>]+>>>/g, "\n*📡 Preparing ESP32/TV command...*\n")
+                  .replace(/<<<DEVICE_CMD:[^>]+>>>/g, "\n*📡 Preparing command...*\n")
               );
             }
             chatEl.scrollTop = chatEl.scrollHeight;
@@ -803,7 +864,7 @@
         }
       } finally {
         abortCtrl = null;
-        btn.textContent = "Run";
+        btn.textContent = "Send";
         btn.classList.remove("stop");
       }
     });
