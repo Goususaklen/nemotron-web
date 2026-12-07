@@ -226,8 +226,8 @@ async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = He
     if not api_key:
         raise HTTPException(status_code=500, detail="NVIDIA_API_KEY missing in Render Environment.")
 
-    client = OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key)
-    chat_kwargs = {"enable_thinking": req.effort != "none"}
+    client = OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0)
+    chat_kwargs = {"enable_thinking": req.effort == "high"}
     if req.effort == "medium":
         chat_kwargs["medium_effort"] = True
 
@@ -243,9 +243,9 @@ async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = He
             nodes_info = "\n\n=== CONNECTED HARDWARE & IOT NODES ===\n" + json.dumps(CONNECTED_NODES, indent=2)
 
         prompt = (
-            "You are SWL-01, an autonomous full-stack software, IoT/ESP32, and reverse-engineering intelligence built by Gousu-Lab.\n\n"
+            "You are C7, an autonomous full-stack software, IoT/ESP32, and reverse-engineering intelligence built by Gousu-Lab.\n\n"
             "=== CREATOR & FOUNDER IDENTITY (MANDATORY) ===\n"
-            "If anyone asks who built you, who created SWL-01, or asks about Gosusaklen / Goususaklen Attar, clearly share these exact details:\n"
+            "If anyone asks who built you, who created C7, or asks about Gosusaklen / Goususaklen Attar, clearly share these exact details:\n"
             "- **Built By:** Gousu-Lab\n"
             "- **Full Name:** Goususaklen Abdul Haleem Attar\n"
             "- **Age:** 16\n"
@@ -277,15 +277,38 @@ async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = He
             round_answer = ""
 
             try:
-                completion = client.chat.completions.create(
-                    model="nvidia/nemotron-3-ultra-550b-a55b",
-                    messages=full_messages,
-                    temperature=0.6 if req.effort == "none" else 0.85,
-                    top_p=0.95,
-                    max_tokens=16384,
-                    extra_body={"chat_template_kwargs": chat_kwargs},
-                    stream=True
-                )
+                providers = [
+                    (client, "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": chat_kwargs}),
+                    (client, "meta/llama-3.3-70b-instruct", None),
+                ]
+                if os.environ.get("GROQ_API_KEY", "").strip():
+                    providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=os.environ["GROQ_API_KEY"].strip(), timeout=15.0), "llama-3.3-70b-versatile", None))
+                if os.environ.get("GEMINI_API_KEY", "").strip():
+                    providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=os.environ["GEMINI_API_KEY"].strip(), timeout=15.0), "gemini-2.5-flash", None))
+                if os.environ.get("OPENROUTER_API_KEY", "").strip():
+                    providers.append((OpenAI(base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"].strip(), timeout=15.0), "meta-llama/llama-3.3-70b-instruct:free", None))
+
+                completion = None
+                last_err = None
+                for p_client, p_model, p_extra in providers:
+                    try:
+                        kwargs = dict(
+                            model=p_model,
+                            messages=full_messages,
+                            temperature=0.7,
+                            top_p=0.95,
+                            max_tokens=8192,
+                            stream=True,
+                        )
+                        if p_extra:
+                            kwargs["extra_body"] = p_extra
+                        completion = p_client.chat.completions.create(**kwargs)
+                        break
+                    except Exception as pe:
+                        last_err = pe
+                        continue
+                if completion is None:
+                    raise last_err or RuntimeError("All AI providers timed out.")
                 for chunk in completion:
                     if not chunk.choices:
                         continue
@@ -347,7 +370,7 @@ async def export_zip(req: ZipRequest):
     return Response(
         content=buf.getvalue(),
         media_type="application/zip",
-        headers={"Content-Disposition": "attachment; filename=SWL-01-GousuLab.zip"}
+        headers={"Content-Disposition": "attachment; filename=C7-GousuLab.zip"}
     )
 
 @app.get("/health")
