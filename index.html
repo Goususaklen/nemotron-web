@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#0a0e0b" />
-  <title>SWL-01 • Gousu-Lab</title>
+  <title>C7 • Gousu-Lab</title>
   <link rel="manifest" href="/manifest.json">
   <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js");</script>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -230,7 +230,7 @@
   <header>
     <div class="brand">
       <div class="brand-dot"></div>
-      <span>SWL-01</span>
+      <span>C7</span>
       <small>GOUSU-LAB</small>
     </div>
     <div class="tabs">
@@ -276,7 +276,7 @@
       <form id="form">
         <button type="button" class="icon-trigger" onclick="toggleSlash()" title="Commands">/</button>
         <label class="icon-trigger" title="Inspect File">📎<input type="file" id="reUp" hidden onchange="inspectBinary(event)" /></label>
-        <input id="input" type="text" placeholder="Message SWL-01..." autocomplete="off" />
+        <input id="input" type="text" placeholder="Message C7..." autocomplete="off" />
         <button id="btn" class="send-btn" type="submit">Send</button>
       </form>
       <div class="credit">Built by Gousu-Lab • Goususaklen Abdul Haleem Attar</div>
@@ -294,7 +294,7 @@
     </div>
     <div class="file-pills" id="filePills"></div>
     <textarea id="editor" spellcheck="false" oninput="saveEditorContent()"></textarea>
-    <div id="terminal">$ SWL-01 Ready.</div>
+    <div id="terminal">$ C7 Ready.</div>
   </div>
 
   <!-- 3. DEVICES & GITHUB HUB -->
@@ -352,7 +352,7 @@
   <!-- GUEST & OWNER SIGN-IN MODAL -->
   <div class="modal-bg" id="pinModal">
     <div class="modal-box">
-      <div style="font-weight:800; font-size:16px;">SWL-01 Access</div>
+      <div style="font-weight:800; font-size:16px;">C7 Access</div>
       <div style="font-size:12.5px; color:var(--muted);">Built by Gousu-Lab • Choose access mode:</div>
       <button class="send-btn" style="width:100%;" onclick="enterAsGuest()">👤 Continue as Guest</button>
       <div style="text-align:center; font-size:11px; color:var(--muted);">OR OWNER PIN</div>
@@ -366,7 +366,7 @@
 
   <script>
     let files = JSON.parse(localStorage.getItem("swl_files") || 'null') || {
-      "main.py": 'print("SWL-01 Online — Built by Gousu-Lab")\n'
+      "main.py": 'print("C7 Online — Built by Gousu-Lab")\n'
     };
     let checkpoints = JSON.parse(localStorage.getItem("swl_cp") || "[]");
     let activeFile = Object.keys(files)[0];
@@ -539,7 +539,7 @@
       const blob = await res.blob();
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "SWL-01-GousuLab.zip";
+      a.download = "C7-GousuLab.zip";
       a.click();
     }
 
@@ -728,7 +728,7 @@
       chatEl.innerHTML = "";
       syncFiles();
       if (history.length === 0) {
-        chatEl.innerHTML = `<div class="msg bot"><div class="md"><p><strong>SWL-01 Ready.</strong></p><p>Ask me to write code, solve physics/math, or control your ESP32 & TV nodes. Tap <strong>⚙️</strong> above for themes and Owner PIN.</p></div></div>`;
+        chatEl.innerHTML = `<div class="msg bot"><div class="md"><p><strong>C7 Ready.</strong></p><p>Ask me to write code, solve physics/math, or control your ESP32 & TV nodes. Tap <strong>⚙️</strong> above for themes and Owner PIN.</p></div></div>`;
         return;
       }
       history.forEach(m => {
