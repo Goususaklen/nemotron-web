@@ -349,3 +349,7 @@ async def export_zip(req: ZipRequest):
         media_type="application/zip",
         headers={"Content-Disposition": "attachment; filename=SWL-01-GousuLab.zip"}
     )
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
