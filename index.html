@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#050706" />
-  <title>C7 • Gousu-Lab</title>
+  <meta name="theme-color" content="#131314" />
+  <title>C7</title>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
@@ -12,354 +12,300 @@
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
   <style>
-    :root, [data-theme="dark"] {
-      --bg: #050706;
-      --bg-gradient: radial-gradient(circle at 50% -10%, rgba(118, 185, 0, 0.08), transparent 70%),
-                     radial-gradient(circle at 10% 30%, rgba(2, 132, 199, 0.03), transparent 50%),
-                     linear-gradient(rgba(255, 255, 255, 0.007) 1px, transparent 1px),
-                     linear-gradient(90deg, rgba(255, 255, 255, 0.007) 1px, transparent 1px);
-      --bg-size: 100% 100%, 100% 100%, 20px 20px, 20px 20px;
-      --surface: #0a0e0c;
-      --surface2: #111713;
-      --surface-glass: rgba(10, 14, 12, 0.82);
-      --border: rgba(118, 185, 0, 0.14);
-      --border-glow: rgba(118, 185, 0, 0.3);
-      --text: #f0f7f3;
-      --muted: #7e9485;
-      --accent: #76b900;
-      --accent-gradient: linear-gradient(135deg, #76b900, #34d399);
-      --accent-text: #040803;
-      --user-bg: linear-gradient(135deg, #182c1d, #142117);
-      --user-text: #f4fbf5;
-      --card-radius: 16px;
-      --btn-radius: 12px;
-    }
-    [data-theme="space"] {
-      --bg: #04040a;
-      --bg-gradient: radial-gradient(circle at 50% -10%, rgba(56, 189, 248, 0.08), transparent 70%),
-                     radial-gradient(circle at 10% 30%, rgba(139, 92, 246, 0.04), transparent 50%);
-      --surface: #0a0a14;
-      --surface2: #101124;
-      --surface-glass: rgba(10, 10, 20, 0.82);
-      --border: rgba(56, 189, 248, 0.15);
-      --border-glow: rgba(139, 92, 246, 0.3);
-      --text: #f0f4f8;
-      --muted: #7c88a8;
-      --accent: #38bdf8;
-      --accent-gradient: linear-gradient(135deg, #38bdf8, #8b5cf6);
-      --accent-text: #020617;
-      --user-bg: linear-gradient(135deg, #1b213c, #111324);
-      --user-text: #f1f5f9;
-    }
-    [data-theme="nature"] {
-      --bg: #030a06;
-      --bg-gradient: radial-gradient(circle at 50% -10%, rgba(234, 179, 8, 0.07), transparent 70%);
-      --surface: #07100b;
-      --surface2: #0e1e14;
-      --surface-glass: rgba(7, 16, 11, 0.82);
-      --border: rgba(16, 185, 129, 0.15);
-      --border-glow: rgba(234, 179, 8, 0.25);
-      --text: #eaf5ee;
-      --muted: #789c85;
-      --accent: #eab308;
-      --accent-gradient: linear-gradient(135deg, #eab308, #10b981);
-      --accent-text: #05140b;
-      --user-bg: linear-gradient(135deg, #0a2916, #06190e);
-      --user-text: #eef7f2;
-    }
-    [data-theme="sky"] {
-      --bg: #070e17;
-      --bg-gradient: radial-gradient(circle at 50% -10%, rgba(2, 132, 199, 0.08), transparent 70%);
-      --surface: #0b1524;
-      --surface2: #14243a;
-      --surface-glass: rgba(11, 21, 36, 0.82);
-      --border: rgba(2, 132, 199, 0.18);
-      --border-glow: rgba(56, 189, 248, 0.3);
-      --text: #e8f3fd;
-      --muted: #7d96af;
-      --accent: #0284c7;
-      --accent-gradient: linear-gradient(135deg, #0284c7, #38bdf8);
-      --accent-text: #051324;
-      --user-bg: linear-gradient(135deg, #0c2d4a, #061828);
-      --user-text: #ebf5fe;
-    }
-    [data-theme="cute"] {
-      --bg: #0b060c;
-      --bg-gradient: radial-gradient(circle at 50% -10%, rgba(225, 29, 116, 0.08), transparent 70%);
-      --surface: #140b15;
-      --surface2: #211223;
-      --surface-glass: rgba(20, 11, 21, 0.82);
-      --border: rgba(225, 29, 116, 0.18);
-      --border-glow: rgba(168, 85, 247, 0.3);
-      --text: #fdf2f7;
-      --muted: #a684aa;
-      --accent: #e11d74;
-      --accent-gradient: linear-gradient(135deg, #e11d74, #a855f7);
-      --accent-text: #fff;
-      --user-bg: linear-gradient(135deg, #38133c, #210a24);
-      --user-text: #ffedf5;
+    :root {
+      --bg: #131314;
+      --surface: #1e1f20;
+      --surface-hover: #282a2c;
+      --border: #333537;
+      --text: #e3e3e3;
+      --muted: #9aa0a6;
+      --blue: #8ab4f8;
+      --gemini-grad: linear-gradient(74deg, #4285f4 0%, #9b72cb 35%, #d96570 70%, #9b72cb 100%);
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Google Sans", Roboto, -apple-system, BlinkMacSystemFont, sans-serif; }
     body {
       background: var(--bg);
-      background-image: var(--bg-gradient);
-      background-size: var(--bg-size);
       color: var(--text);
       display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
     }
 
+    /* GEMINI TOP BAR */
     header {
-      height: 56px; padding: 0 12px; background: var(--surface-glass); backdrop-filter: blur(20px);
-      border-bottom: 1px solid var(--border);
-      display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-shrink: 0; z-index: 10;
+      height: 56px; padding: 0 14px;
+      display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;
     }
-    .brand { display: flex; align-items: center; gap: 8px; font-weight: 900; font-size: 16px; letter-spacing: -0.2px; }
-    .brand-glow {
-      width: 9px; height: 9px; border-radius: 50%;
-      background: var(--accent); box-shadow: 0 0 10px var(--accent);
-      animation: pulse 2s infinite ease-in-out;
+    .hdr-left { display: flex; align-items: center; gap: 10px; }
+    .icon-circle {
+      width: 40px; height: 40px; border-radius: 50%; border: none; background: transparent;
+      color: var(--text); display: flex; align-items: center; justify-content: center;
+      cursor: pointer; font-size: 20px; transition: background 0.15s;
     }
-    @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.2); opacity: 0.6; } }
-    .brand-wrap { display: flex; flex-direction: column; line-height: 1.05; }
-    .brand-wrap small { font-size: 8px; font-weight: 800; color: var(--muted); letter-spacing: 0.6px; }
+    .icon-circle:active, .icon-circle:hover { background: var(--surface); }
 
-    .tabs { display: flex; background: rgba(255, 255, 255, 0.03); padding: 3px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.06); }
-    .tab {
-      padding: 5px 10px; border-radius: 9px; font-size: 12px; font-weight: 700;
-      border: none; background: transparent; color: var(--muted); cursor: pointer; transition: 0.15s;
-      display: flex; align-items: center; gap: 4px; white-space: nowrap;
+    .model-pill {
+      display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px;
+      font-size: 18px; font-weight: 500; color: var(--text); cursor: pointer;
     }
-    .tab.active { background: var(--surface2); color: #fff; border: 1px solid var(--border-glow); }
+    .model-pill span { font-size: 11px; color: var(--muted); background: var(--surface); padding: 2px 7px; border-radius: 6px; font-weight: 600; }
 
-    .menu-trigger {
-      width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;
-      background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border); color: var(--text);
-      border-radius: 10px; cursor: pointer; font-size: 15px;
+    .role-chip {
+      padding: 6px 12px; border-radius: 99px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer;
     }
 
-    .drawer {
-      display: none; flex-direction: column; gap: 12px; padding: 14px;
-      background: var(--surface); border-bottom: 1px solid var(--border);
+    /* SLIDE-OUT SIDEBAR DRAWER */
+    .scrim { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; z-index: 40; }
+    .scrim.open { display: block; }
+    .sidebar {
+      position: fixed; top: 0; bottom: 0; left: 0; width: 275px; max-width: 82vw;
+      background: #1a1b1c; border-right: 1px solid var(--border);
+      transform: translateX(-100%); transition: transform 0.22s ease;
+      display: flex; flex-direction: column; padding: 14px; gap: 8px; z-index: 50;
     }
-    .drawer.open { display: flex; }
-    .drawer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-    .drawer-label { font-size: 10px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; }
-    .theme-pills { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
-    .t-chip {
-      padding: 5px 10px; border-radius: 9px; font-size: 11.5px; font-weight: 700;
-      border: 1px solid rgba(255, 255, 255, 0.06); background: rgba(255, 255, 255, 0.02); color: var(--muted); cursor: pointer; white-space: nowrap;
+    .sidebar.open { transform: translateX(0); }
+    .new-chat-btn {
+      display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px;
+      border-radius: 99px; border: none; background: var(--surface-hover); color: var(--text);
+      font-size: 14px; font-weight: 500; cursor: pointer; margin-bottom: 6px;
     }
-    .t-chip.active { background: var(--accent-gradient); color: var(--accent-text); border-color: var(--accent); font-weight: 800; }
-    .action-row { display: flex; gap: 8px; flex-wrap: wrap; }
-    .icon-btn {
-      background: var(--surface2); border: 1px solid var(--border); color: var(--text);
-      padding: 7px 12px; border-radius: var(--btn-radius); font-size: 12px; font-weight: 700; cursor: pointer;
-      display: flex; align-items: center; gap: 5px;
+    .nav-item {
+      display: flex; align-items: center; justify-content: space-between; width: 100%;
+      padding: 11px 14px; border-radius: 99px; border: none; background: transparent;
+      color: var(--text); font-size: 14px; cursor: pointer; text-align: left;
     }
+    .nav-item.active, .nav-item:hover { background: var(--surface-hover); }
+    .nav-badge { font-size: 11px; color: var(--muted); background: var(--bg); padding: 2px 8px; border-radius: 99px; }
+    .side-footer { margin-top: auto; font-size: 11px; color: var(--muted); padding: 8px 6px; line-height: 1.4; }
 
+    /* VIEWS */
     .view { display: none; flex: 1; flex-direction: column; overflow: hidden; position: relative; }
     .view.active { display: flex; }
 
-    #chat { flex: 1; overflow-y: auto; padding: 16px 14px 24px; display: flex; flex-direction: column; gap: 16px; }
-    .msg { max-width: 100%; font-size: 14.5px; line-height: 1.6; word-wrap: break-word; }
-    .user {
-      align-self: flex-end; max-width: 85%; background: var(--user-bg); color: var(--user-text);
-      padding: 10px 14px; border-radius: 18px 18px 4px 18px; border: 1px solid rgba(255, 255, 255, 0.06); white-space: pre-wrap;
+    /* GEMINI CHAT STREAM */
+    #chat { flex: 1; overflow-y: auto; padding: 12px 16px 24px; display: flex; flex-direction: column; gap: 22px; }
+
+    /* WELCOME HERO */
+    .hero { margin: auto 0; padding: 12px 4px; display: flex; flex-direction: column; gap: 24px; }
+    .hero-title {
+      font-size: 32px; font-weight: 500; line-height: 1.2; letter-spacing: -0.5px;
+      background: var(--gemini-grad); -webkit-background-clip: text; -webkit-text-fill-color: transparent;
     }
-    .bot {
-      align-self: flex-start; width: 100%; background: var(--surface2);
-      padding: 14px 16px; border-radius: var(--card-radius); border: 1px solid var(--border);
+    .hero-sub { font-size: 24px; font-weight: 400; color: #5f6368; margin-top: 4px; }
+    .prompt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .prompt-card {
+      background: var(--surface); border-radius: 16px; padding: 14px;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 16px;
+      cursor: pointer; border: 1px solid transparent; transition: background 0.15s;
+    }
+    .prompt-card:active { background: var(--surface-hover); }
+    .prompt-card p { font-size: 13.5px; color: var(--text); line-height: 1.35; }
+    .prompt-icon {
+      width: 32px; height: 32px; border-radius: 50%; background: var(--bg);
+      display: flex; align-items: center; justify-content: center; align-self: flex-end; font-size: 15px;
     }
 
-    .md h1, .md h2, .md h3 { margin: 14px 0 6px; font-weight: 800; line-height: 1.3; }
-    .md h1 { font-size: 17px; color: #fff; } .md h2 { font-size: 15.5px; color: #fff; } .md h3 { font-size: 14.5px; }
-    .md p { margin-bottom: 10px; } .md p:last-child { margin-bottom: 0; }
-    .md ul, .md ol { margin: 6px 0 10px 18px; }
-    .md li { margin-bottom: 5px; }
-    .md code { background: rgba(255, 255, 255, 0.06); padding: 2px 6px; border-radius: 5px; font-family: ui-monospace, monospace; font-size: 12.5px; color: var(--accent); }
-    .table-wrap { overflow-x: auto; margin: 10px 0; border-radius: 10px; border: 1px solid var(--border); background: rgba(0, 0, 0, 0.25); }
-    .md table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 340px; }
-    .md th, .md td { padding: 9px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    /* USER & AI TURNS */
+    .user {
+      align-self: flex-end; max-width: 82%; background: var(--surface-hover); color: var(--text);
+      padding: 12px 16px; border-radius: 22px 22px 6px 22px; font-size: 15px; line-height: 1.5; white-space: pre-wrap;
+    }
+    .bot-row { display: flex; align-items: flex-start; gap: 12px; width: 100%; }
+    .sparkle {
+      width: 24px; height: 24px; flex-shrink: 0; margin-top: 2px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .sparkle.spinning svg { animation: spin 2s linear infinite; }
+    @keyframes spin { 100% { transform: rotate(360deg); } }
+    .bot-body { flex: 1; min-width: 0; font-size: 15px; line-height: 1.65; color: var(--text); }
+
+    /* MARKDOWN, MATH & TABLES */
+    .md h1, .md h2, .md h3 { margin: 14px 0 6px; font-weight: 600; color: #fff; }
+    .md h1 { font-size: 18px; } .md h2 { font-size: 16px; } .md h3 { font-size: 15px; }
+    .md p { margin-bottom: 12px; } .md p:last-child { margin-bottom: 0; }
+    .md ul, .md ol { margin: 6px 0 12px 20px; }
+    .md li { margin-bottom: 6px; }
+    .md code { background: var(--surface); padding: 2px 6px; border-radius: 6px; font-family: "Roboto Mono", monospace; font-size: 13px; color: var(--blue); }
+    .table-wrap { overflow-x: auto; margin: 12px 0; border-radius: 12px; border: 1px solid var(--border); }
+    .md table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 340px; }
+    .md th, .md td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; }
     .md tr:last-child td { border-bottom: none; }
-    .md th { background: rgba(255,255,255,0.03); color: var(--accent); font-weight: 800; font-size: 11.5px; text-transform: uppercase; }
-    .code-wrap { position: relative; margin: 10px 0; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
-    .code-wrap pre { overflow-x: auto; padding: 12px; background: #07090e; color: #e6edf3; font-size: 12.5px; line-height: 1.5; }
-    .copy-code { position: absolute; top: 7px; right: 7px; background: rgba(255, 255, 255, 0.08); color: #fff; border: 1px solid rgba(255, 255, 255, 0.1); padding: 3px 8px; border-radius: 6px; font-size: 11px; cursor: pointer; }
-    .katex { font-size: 1.04em; }
+    .md th { background: var(--surface); color: var(--text); font-weight: 600; }
+    .code-wrap { position: relative; margin: 12px 0; border-radius: 14px; overflow: hidden; background: #1e1f20; }
+    .code-header { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; background: #282a2c; font-size: 12px; color: var(--muted); }
+    .code-wrap pre { overflow-x: auto; padding: 14px; background: #1e1f20; color: #e3e3e3; font-size: 13px; line-height: 1.5; }
+    .copy-code { background: transparent; color: var(--text); border: none; font-size: 12px; cursor: pointer; }
 
     .file-card {
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
-      background: rgba(255, 255, 255, 0.02); border: 1px solid var(--border); border-radius: 10px;
-      padding: 9px 12px; margin: 8px 0; font-family: ui-monospace, monospace; font-size: 12.5px;
+      background: var(--surface); border-radius: 14px; padding: 11px 14px; margin: 10px 0; font-size: 13.5px;
     }
-    .file-card button { background: var(--accent-gradient); color: var(--accent-text); border: none; padding: 5px 12px; border-radius: 8px; font-weight: 800; font-size: 11.5px; cursor: pointer; }
-    .exec-card { background: rgba(0,0,0,0.3); border-left: 3px solid var(--accent); border-radius: 9px; padding: 9px 12px; margin: 8px 0; font-family: ui-monospace, monospace; font-size: 12px; }
-    .exec-card.fail { border-left-color: #ef4444; }
-    .exec-out { margin-top: 5px; white-space: pre-wrap; max-height: 130px; overflow-y: auto; opacity: 0.9; }
+    .file-card button { background: var(--blue); color: #131314; border: none; padding: 6px 14px; border-radius: 99px; font-weight: 600; font-size: 12px; cursor: pointer; }
+    .exec-card { background: var(--surface); border-left: 3px solid var(--blue); border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-family: monospace; font-size: 12px; }
+    .exec-card.fail { border-left-color: #f28b82; }
+    .exec-out { margin-top: 6px; white-space: pre-wrap; max-height: 130px; overflow-y: auto; color: var(--muted); }
 
-    details { background: rgba(255, 255, 255, 0.02); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; font-size: 12.5px; }
-    summary { cursor: pointer; font-weight: 700; color: var(--muted); }
-    .think-text { margin-top: 6px; white-space: pre-wrap; max-height: 150px; overflow-y: auto; font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--muted); }
+    details { background: var(--surface); border-radius: 12px; padding: 9px 14px; margin-bottom: 12px; font-size: 13px; }
+    summary { cursor: pointer; font-weight: 500; color: var(--muted); }
+    .think-text { margin-top: 8px; white-space: pre-wrap; max-height: 150px; overflow-y: auto; font-family: monospace; font-size: 12px; color: var(--muted); }
 
+    /* COMMAND POPUP */
     .slash-menu {
-      display: none; position: absolute; bottom: 76px; left: 14px; right: 14px;
-      background: var(--surface); border: 1px solid var(--border-glow); border-radius: 14px;
-      padding: 8px; gap: 6px; flex-wrap: wrap; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7); z-index: 20;
+      display: none; position: absolute; bottom: 84px; left: 16px; right: 16px;
+      background: var(--surface-hover); border-radius: 16px; padding: 8px; gap: 6px; flex-wrap: wrap;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5); z-index: 20;
     }
     .slash-menu.open { display: flex; }
     .slash-chip {
-      background: var(--surface2); border: 1px solid var(--border); color: var(--text);
-      font-family: ui-monospace, monospace; font-size: 12px; padding: 6px 10px; border-radius: 8px; cursor: pointer;
+      background: var(--surface); border: none; color: var(--text);
+      font-size: 12.5px; padding: 7px 12px; border-radius: 99px; cursor: pointer;
     }
 
-    .input-dock { padding: 10px 14px 12px; background: var(--bg); border-top: 1px solid rgba(255, 255, 255, 0.04); }
+    /* GEMINI PILL COMPOSER */
+    .input-dock { padding: 8px 14px 12px; background: var(--bg); }
     form {
-      display: flex; gap: 6px; padding: 5px 6px; background: var(--surface);
-      border: 1px solid var(--border); border-radius: 16px; align-items: center;
+      display: flex; align-items: center; gap: 4px;
+      background: var(--surface); border-radius: 28px; padding: 6px 8px 6px 10px;
     }
-    form:focus-within { border-color: var(--accent); }
-    .icon-trigger {
-      width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;
-      border-radius: 10px; border: none; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer;
+    .pill-btn {
+      width: 36px; height: 36px; border-radius: 50%; border: none; background: transparent;
+      color: var(--text); display: flex; align-items: center; justify-content: center; font-size: 18px; cursor: pointer; flex-shrink: 0;
     }
+    .pill-btn:active { background: var(--surface-hover); }
     form input[type="text"] {
-      flex: 1; padding: 8px 6px; border: none; background: transparent;
-      color: var(--text); font-size: 14.5px; outline: none; min-width: 0;
+      flex: 1; background: transparent; border: none; color: var(--text);
+      font-size: 16px; padding: 8px 6px; outline: none; min-width: 0;
     }
-    .send-btn {
-      padding: 0 16px; height: 36px; border-radius: 11px; border: none;
-      background: var(--accent-gradient); color: var(--accent-text); font-weight: 800; font-size: 13px; cursor: pointer;
+    form input::placeholder { color: var(--muted); }
+    .send-circle {
+      width: 38px; height: 38px; border-radius: 50%; border: none;
+      background: var(--surface-hover); color: var(--text);
+      display: flex; align-items: center; justify-content: center; font-size: 17px; cursor: pointer; flex-shrink: 0;
     }
-    .send-btn.stop { background: linear-gradient(135deg, #ef4444, #b91c1c); color: #fff; }
-    .credit { text-align: center; font-size: 10px; color: var(--muted); margin-top: 6px; opacity: 0.7; }
+    .send-circle.ready { background: #e3e3e3; color: #131314; }
+    .send-circle.stop { background: #f28b82; color: #131314; }
+    .disclaimer { text-align: center; font-size: 11px; color: var(--muted); margin-top: 8px; }
 
-    .ws-toolbar { display: flex; gap: 6px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); overflow-x: auto; }
-    .file-pills { display: flex; gap: 6px; padding: 8px 12px; background: var(--bg); border-bottom: 1px solid var(--border); overflow-x: auto; }
-    .f-pill { padding: 5px 10px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
-    .f-pill.active { background: var(--surface2); color: var(--accent); border-color: var(--accent); font-weight: 800; }
-    #editor { flex: 1; width: 100%; background: #07090e; color: #e6edf3; border: none; padding: 14px; font-family: ui-monospace, monospace; font-size: 13.5px; line-height: 1.5; resize: none; outline: none; }
-    #terminal { height: 130px; background: #030407; border-top: 1px solid var(--border); padding: 10px; font-family: ui-monospace, monospace; font-size: 12px; color: #34d399; overflow-y: auto; white-space: pre-wrap; }
+    /* WORKSPACE & DEVICES */
+    .ws-toolbar { display: flex; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .ws-btn { background: var(--surface); border: none; color: var(--text); padding: 7px 13px; border-radius: 99px; font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+    .file-pills { display: flex; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .f-pill { padding: 5px 12px; border-radius: 99px; background: var(--surface); border: none; font-family: monospace; font-size: 12px; color: var(--muted); cursor: pointer; }
+    .f-pill.active { background: #394457; color: var(--blue); font-weight: 600; }
+    #editor { flex: 1; width: 100%; background: #0e0e0f; color: #e3e3e3; border: none; padding: 14px; font-family: monospace; font-size: 13.5px; line-height: 1.5; resize: none; outline: none; }
+    #terminal { height: 130px; background: #18191a; border-top: 1px solid var(--border); padding: 10px 14px; font-family: monospace; font-size: 12px; color: #81c995; overflow-y: auto; white-space: pre-wrap; }
 
-    .panel-box { padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--card-radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .panel-box { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--surface); border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
     .card input, .card select, .modal-box input {
-      width: 100%; padding: 10px 12px; border-radius: var(--btn-radius); border: 1px solid var(--border);
-      background: var(--bg); color: var(--text); font-size: 13.5px; outline: none;
+      width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 14px; outline: none;
+    }
+    .primary-pill {
+      padding: 11px 16px; border-radius: 99px; border: none; background: var(--blue);
+      color: #131314; font-weight: 600; font-size: 13.5px; cursor: pointer;
     }
 
-    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.85); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.75); display: none; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
     .modal-bg.open { display: flex; }
-    .modal-box { background: var(--surface); color: var(--text); border: 1px solid var(--border-glow); border-radius: 18px; padding: 18px; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
-    .modal-box textarea { width: 100%; height: 110px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--btn-radius); padding: 10px; font-size: 13.5px; outline: none; resize: none; }
+    .modal-box { background: var(--surface); color: var(--text); border-radius: 24px; padding: 20px; width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 14px; }
+    .modal-box textarea { width: 100%; height: 110px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px; font-size: 14px; outline: none; resize: none; }
   </style>
 </head>
 <body>
 
+  <!-- GEMINI HEADER -->
   <header>
-    <div class="brand">
-      <div class="brand-glow"></div>
-      <div class="brand-wrap">
-        <span>C7</span>
-        <small>GOUSU-LAB</small>
-      </div>
+    <div class="hdr-left">
+      <button class="icon-circle" onclick="toggleSidebar()" aria-label="Menu">☰</button>
+      <div class="model-pill" onclick="switchTab('chat')">C7 <span>Gousu-Lab</span></div>
     </div>
-    <div class="tabs">
-      <button class="tab active" id="tabChat" onclick="switchTab('chat')">🤖 Agent</button>
-      <button class="tab" id="tabCode" onclick="switchTab('code')">📂 Files (<span id="fCount">1</span>)</button>
-      <button class="tab" id="tabNet" onclick="switchTab('net')">🔌 Devices</button>
-    </div>
-    <button class="menu-trigger" onclick="toggleDrawer()" title="Settings">⚙️</button>
+    <button class="role-chip" id="roleBadge" onclick="openAuthModal()">Guest</button>
   </header>
 
-  <div class="drawer" id="settingsDrawer">
-    <div class="drawer-row">
-      <span class="drawer-label">🎨 Theme</span>
-      <div class="theme-pills">
-        <button class="t-chip active" data-t="dark" onclick="setTheme('dark')">⚡ Obsidian</button>
-        <button class="t-chip" data-t="space" onclick="setTheme('space')">🌌 Space</button>
-        <button class="t-chip" data-t="nature" onclick="setTheme('nature')">🌿 Forest</button>
-        <button class="t-chip" data-t="sky" onclick="setTheme('sky')">💠 Sky</button>
-        <button class="t-chip" data-t="cute" onclick="setTheme('cute')">🌸 Orchid</button>
-      </div>
-    </div>
-    <div class="action-row">
-      <button class="icon-btn" id="roleBadge" onclick="openAuthModal()">👤 Guest</button>
-      <button class="icon-btn" onclick="openMem()">🧠 Memory</button>
-      <button class="icon-btn" onclick="undoCheckpoint()">⏪ Undo File</button>
-      <button class="icon-btn" onclick="clearChat()">🗑 Clear Chat</button>
-    </div>
-  </div>
+  <!-- GEMINI SIDEBAR DRAWER -->
+  <div class="scrim" id="scrim" onclick="toggleSidebar()"></div>
+  <aside class="sidebar" id="sidebar">
+    <button class="new-chat-btn" onclick="newChat()">＋ &nbsp;New chat</button>
+    <button class="nav-item active" id="navChat" onclick="switchTab('chat')"><span>✦ &nbsp;C7 Assistant</span></button>
+    <button class="nav-item" id="navCode" onclick="switchTab('code')"><span>⌘ &nbsp;Workspace Files</span><span class="nav-badge" id="fCount">1</span></button>
+    <button class="nav-item" id="navNet" onclick="switchTab('net')"><span>◈ &nbsp;ESP32 &amp; Devices</span></button>
+    <button class="nav-item" onclick="openMem()"><span>◉ &nbsp;Saved Memory</span></button>
+    <button class="nav-item" onclick="undoCheckpoint()"><span>↺ &nbsp;Undo Last File</span></button>
+    <div class="side-footer">C7 • Built by Gousu-Lab<br>Goususaklen Abdul Haleem Attar</div>
+  </aside>
 
+  <!-- 1. GEMINI CHAT VIEW -->
   <div class="view active" id="viewChat">
     <div id="chat"></div>
 
     <div class="slash-menu" id="slashMenu">
-      <button type="button" class="slash-chip" onclick="useCmd('/build ')">🛠️ /build</button>
-      <button type="button" class="slash-chip" onclick="useCmd('/esp32 ')">🔌 /esp32</button>
-      <button type="button" class="slash-chip" onclick="useCmd('/tv ')">📺 /tv</button>
-      <button type="button" class="slash-chip" onclick="useCmd('/reverse ')">🔍 /reverse</button>
+      <button type="button" class="slash-chip" onclick="useCmd('/build ')">/build app</button>
+      <button type="button" class="slash-chip" onclick="useCmd('/esp32 ')">/esp32 code</button>
+      <button type="button" class="slash-chip" onclick="useCmd('/tv ')">/tv control</button>
+      <button type="button" class="slash-chip" onclick="useCmd('/reverse ')">/reverse apk</button>
     </div>
 
     <div class="input-dock">
       <form id="form">
-        <button type="button" class="icon-trigger" onclick="toggleSlash()" title="Commands">⚡</button>
-        <label class="icon-trigger" title="Inspect File">📎<input type="file" id="reUp" hidden onchange="inspectBinary(event)" /></label>
-        <input id="input" type="text" placeholder="Ask C7..." autocomplete="off" />
-        <button id="btn" class="send-btn" type="submit">➤</button>
+        <label class="pill-btn" title="Upload file">＋<input type="file" id="reUp" hidden onchange="inspectBinary(event)" /></label>
+        <button type="button" class="pill-btn" onclick="toggleSlash()" title="Quick tools">✦</button>
+        <input id="input" type="text" placeholder="Ask C7" autocomplete="off" />
+        <button id="btn" class="send-circle" type="submit">↑</button>
       </form>
-      <div class="credit">C7 AI • Built by Gousu-Lab (Goususaklen Abdul Haleem Attar)</div>
+      <div class="disclaimer">C7 can make mistakes, so double-check code and circuits.</div>
     </div>
   </div>
 
+  <!-- 2. CODE WORKSPACE VIEW -->
   <div class="view" id="viewCode">
     <div class="ws-toolbar">
-      <button class="icon-btn" onclick="createNewFile()">➕ File</button>
-      <button class="icon-btn" style="background:var(--accent-gradient); color:var(--accent-text);" onclick="runCurrentFile()">▶ Run</button>
-      <button class="icon-btn" onclick="undoCheckpoint()">⏪ Undo</button>
-      <button class="icon-btn" onclick="downloadZip()">📦 Zip</button>
-      <button class="icon-btn" onclick="deleteCurrentFile()">🗑</button>
+      <button class="ws-btn" onclick="createNewFile()">+ New</button>
+      <button class="ws-btn" style="background:var(--blue); color:#131314;" onclick="runCurrentFile()">▶ Run</button>
+      <button class="ws-btn" onclick="undoCheckpoint()">↺ Undo</button>
+      <button class="ws-btn" onclick="downloadZip()">↓ Zip</button>
+      <button class="ws-btn" onclick="deleteCurrentFile()">Delete</button>
     </div>
     <div class="file-pills" id="filePills"></div>
     <textarea id="editor" spellcheck="false" oninput="saveEditorContent()"></textarea>
     <div id="terminal">$ C7 Console Ready.</div>
   </div>
 
+  <!-- 3. DEVICES & GITHUB HUB -->
   <div class="view" id="viewNet">
     <div class="panel-box">
       <div class="card">
-        <div style="font-weight:800; font-size:14.5px;">🔌 Connect ESP32 & TV Nodes</div>
+        <div style="font-weight:600; font-size:15px;">ESP32 &amp; Smart TV Nodes</div>
         <select id="nodeType">
           <option value="ESP32 Hub (IR + Relay Master)">ESP32 Hub (IR + Relay Master)</option>
           <option value="Fire TV (ADB Bridge)">Fire TV (ADB Bridge)</option>
           <option value="Smart TV (IR / IP)">Smart TV (IR / IP)</option>
           <option value="Android / Termux Node">Android / Termux Node</option>
         </select>
-        <input type="text" id="nodeName" placeholder="Node Name (e.g. Master-Relay)" />
-        <input type="text" id="nodeIp" placeholder="Host IP (e.g. 192.168.1.50)" />
-        <button class="send-btn" onclick="addNode()">➕ Add Device</button>
-        <div id="nodeList" style="display:flex; flex-direction:column; gap:6px;"></div>
-        <button class="icon-btn" onclick="generateEsp32Hub()">⚡ Build ESP32 Firmware</button>
+        <input type="text" id="nodeName" placeholder="Device Name (e.g. Room-ESP32)" />
+        <input type="text" id="nodeIp" placeholder="IP or Tunnel URL (e.g. 192.168.1.50)" />
+        <button class="primary-pill" onclick="addNode()">Connect Device</button>
+        <div id="nodeList" style="display:flex; flex-direction:column; gap:8px;"></div>
+        <button class="ws-btn" style="text-align:center;" onclick="generateEsp32Hub()">Generate ESP32 Master Firmware</button>
       </div>
 
       <div class="card">
-        <div style="font-weight:800; font-size:14.5px;">🐙 Clone GitHub Repository</div>
-        <div style="display:flex; gap:6px;">
-          <input type="text" id="repoUrl" placeholder="https://github.com/user/repo" />
-          <button class="send-btn" onclick="cloneRepo()">⬇ Clone</button>
-        </div>
+        <div style="font-weight:600; font-size:15px;">Import GitHub Repository</div>
+        <input type="text" id="repoUrl" placeholder="https://github.com/user/repo" />
+        <button class="primary-pill" onclick="cloneRepo()">Clone into Workspace</button>
         <div id="cloneStatus" style="font-size:12px; font-family:monospace; color:var(--muted);"></div>
       </div>
     </div>
   </div>
 
+  <!-- MODALS -->
   <div class="modal-bg" id="memModal">
     <div class="modal-box">
-      <div style="font-weight:800;">🧠 Persistent Memory</div>
-      <textarea id="memInput" placeholder="Save ESP32 pinouts, coding rules, TV IPs..."></textarea>
+      <div style="font-weight:600; font-size:16px;">Saved Memory</div>
+      <textarea id="memInput" placeholder="Store ESP32 pinouts, coding preferences, or TV IPs..."></textarea>
       <div style="display:flex; justify-content:flex-end; gap:8px;">
-        <button class="icon-btn" onclick="document.getElementById('memModal').classList.remove('open')">Close</button>
-        <button class="send-btn" onclick="saveMem()">Save</button>
+        <button class="ws-btn" onclick="document.getElementById('memModal').classList.remove('open')">Cancel</button>
+        <button class="primary-pill" onclick="saveMem()">Save</button>
       </div>
     </div>
   </div>
@@ -367,30 +313,31 @@
   <div class="modal-bg" id="previewModal">
     <div class="modal-box" style="max-width:95vw; height:82dvh;">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong style="font-size:14px;">📱 Live Preview</strong>
-        <button class="icon-btn" onclick="document.getElementById('previewModal').classList.remove('open')">✕ Close</button>
+        <strong style="font-size:14px;">Live Preview</strong>
+        <button class="ws-btn" onclick="document.getElementById('previewModal').classList.remove('open')">Close</button>
       </div>
-      <iframe id="previewFrame" style="flex:1; width:100%; border:1px solid var(--border); border-radius:10px; background:#fff;"></iframe>
+      <iframe id="previewFrame" style="flex:1; width:100%; border:none; border-radius:12px; background:#fff;"></iframe>
     </div>
   </div>
 
   <div class="modal-bg" id="pinModal">
     <div class="modal-box">
-      <div style="font-weight:900; font-size:16px;">⚡ C7 Access</div>
-      <div style="font-size:12.5px; color:var(--muted);">Choose access mode:</div>
-      <button class="send-btn" style="width:100%;" onclick="enterAsGuest()">👤 Continue as Guest</button>
-      <div style="text-align:center; font-size:11px; color:var(--muted); font-weight:700;">OR OWNER PIN</div>
-      <input type="password" id="pinInput" placeholder="Enter PIN..." />
+      <div style="font-weight:600; font-size:17px;">Sign in to C7</div>
+      <div style="font-size:13px; color:var(--muted);">Continue as Guest or unlock Owner access with your PIN.</div>
+      <button class="primary-pill" style="width:100%;" onclick="enterAsGuest()">Continue as Guest</button>
+      <input type="password" id="pinInput" placeholder="Owner PIN" />
       <div style="display:flex; gap:8px;">
-        <button class="icon-btn" style="flex:1;" onclick="document.getElementById('pinModal').classList.remove('open')">Close</button>
-        <button class="send-btn" style="flex:1;" onclick="savePin()">👑 Unlock</button>
+        <button class="ws-btn" style="flex:1;" onclick="document.getElementById('pinModal').classList.remove('open')">Cancel</button>
+        <button class="primary-pill" style="flex:1;" onclick="savePin()">Unlock</button>
       </div>
     </div>
   </div>
 
   <script>
+    const SPARKLE_SVG = `<svg width="22" height="22" viewBox="0 0 28 28" fill="none"><defs><linearGradient id="gGrad" x1="0" y1="0" x2="28" y2="28"><stop offset="0%" stop-color="#4285f4"/><stop offset="50%" stop-color="#9b72cb"/><stop offset="100%" stop-color="#d96570"/></linearGradient></defs><path d="M14 2C14 9.5 18.5 14 26 14C18.5 14 14 18.5 14 26C14 18.5 9.5 14 2 14C9.5 14 14 9.5 14 2Z" fill="url(#gGrad)"/></svg>`;
+
     let files = JSON.parse(localStorage.getItem("swl_files") || 'null') || {
-      "main.py": 'print("C7 Online — Gousu-Lab")\n'
+      "main.py": 'print("C7 Ready")\n'
     };
     let checkpoints = JSON.parse(localStorage.getItem("swl_cp") || "[]");
     let activeFile = Object.keys(files)[0];
@@ -402,26 +349,26 @@
     const editor = document.getElementById("editor");
     const terminal = document.getElementById("terminal");
     const inputEl = document.getElementById("input");
+    const sendBtn = document.getElementById("btn");
 
-    function toggleDrawer() { document.getElementById("settingsDrawer").classList.toggle("open"); }
-    function toggleSlash() { document.getElementById("slashMenu").classList.toggle("open"); }
+    function toggleSidebar() {
+      document.getElementById("sidebar").classList.toggle("open");
+      document.getElementById("scrim").classList.toggle("open");
+    }
+
+    function toggleSlash() {
+      document.getElementById("slashMenu").classList.toggle("open");
+    }
 
     inputEl.addEventListener("input", () => {
+      sendBtn.classList.toggle("ready", inputEl.value.trim().length > 0 && !abortCtrl);
       if (inputEl.value === "/") document.getElementById("slashMenu").classList.add("open");
       else if (!inputEl.value.startsWith("/")) document.getElementById("slashMenu").classList.remove("open");
     });
 
-    function setTheme(t) {
-      document.documentElement.setAttribute("data-theme", t);
-      localStorage.setItem("swl_theme", t);
-      document.querySelectorAll(".t-chip").forEach(c => c.classList.toggle("active", c.dataset.t === t));
-    }
-    setTheme(localStorage.getItem("swl_theme") || "dark");
-
     function updateRoleBadge() {
       const p = localStorage.getItem("swl_pin") || "";
-      const badge = document.getElementById("roleBadge");
-      if (badge) badge.textContent = (p && p !== "guest") ? "👑 Owner" : "👤 Guest";
+      document.getElementById("roleBadge").textContent = (p && p !== "guest") ? "Owner" : "Guest";
     }
     function openAuthModal() { document.getElementById("pinModal").classList.add("open"); }
     function enterAsGuest() {
@@ -443,15 +390,25 @@
 
     function switchTab(t) {
       ["chat", "code", "net"].forEach(id => {
-        document.getElementById("tab" + id[0].toUpperCase() + id.slice(1)).classList.toggle("active", id === t);
+        document.getElementById("nav" + id[0].toUpperCase() + id.slice(1)).classList.toggle("active", id === t);
         document.getElementById("view" + id[0].toUpperCase() + id.slice(1)).classList.toggle("active", id === t);
       });
-      document.getElementById("settingsDrawer").classList.remove("open");
+      document.getElementById("sidebar").classList.remove("open");
+      document.getElementById("scrim").classList.remove("open");
       if (t === "code") renderWorkspace();
       if (t === "net") loadNodes();
     }
 
+    function newChat() {
+      history = [];
+      localStorage.setItem("swl_hist", "[]");
+      switchTab("chat");
+      renderChat();
+    }
+
     function openMem() {
+      document.getElementById("sidebar").classList.remove("open");
+      document.getElementById("scrim").classList.remove("open");
       document.getElementById("memInput").value = localStorage.getItem("swl_mem") || "";
       document.getElementById("memModal").classList.add("open");
     }
@@ -463,7 +420,13 @@
     function useCmd(cmd) {
       inputEl.value = cmd + (inputEl.value === "/" ? "" : inputEl.value);
       document.getElementById("slashMenu").classList.remove("open");
+      sendBtn.classList.add("ready");
       inputEl.focus();
+    }
+
+    function quickPrompt(text) {
+      inputEl.value = text;
+      document.getElementById("form").dispatchEvent(new Event("submit"));
     }
 
     function saveCheckpoint() {
@@ -479,13 +442,6 @@
       activeFile = Object.keys(files)[0] || "";
       syncFiles();
       renderWorkspace();
-    }
-
-    function clearChat() {
-      history = [];
-      localStorage.setItem("swl_hist", "[]");
-      document.getElementById("settingsDrawer").classList.remove("open");
-      renderChat();
     }
 
     function syncFiles() {
@@ -558,14 +514,13 @@
       const blob = await res.blob();
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "C7-App-GousuLab.zip";
+      a.download = "C7-GousuLab.zip";
       a.click();
     }
 
     function generateEsp32Hub() {
       switchTab("chat");
-      inputEl.value = "Build a complete, clean ESP32 Master IoT Hub firmware (esp32_hub.ino) + Python Fire TV ADB bridge (firetv_bridge.py) that connects via Wi-Fi HTTP POST /cmd to control Smart TVs (IR/CEC), Fire TV navigation/apps, and GPIO relays with minimal wiring.";
-      document.getElementById("form").dispatchEvent(new Event("submit"));
+      quickPrompt("Build complete solder-free ESP32 firmware (esp32_hub.ino) and Python controller code.");
     }
 
     async function loadNodes() {
@@ -576,7 +531,7 @@
       Object.entries(cachedNodes).forEach(([name, info]) => {
         const div = document.createElement("div");
         div.className = "file-card";
-        div.innerHTML = `<div><strong>📡 ${name}</strong> (${info.device_type})<br><span style="font-size:11px;color:var(--muted);">${info.ip_url} • ${info.status}</span></div><button onclick="delNode('${name}')">✕</button>`;
+        div.innerHTML = `<div><strong>${name}</strong> (${info.device_type})<br><span style="font-size:11.5px;color:var(--muted);">${info.ip_url}</span></div><button onclick="delNode('${name}')">Remove</button>`;
         box.appendChild(div);
       });
     }
@@ -601,23 +556,23 @@
 
     async function triggerDeviceCmd(cmdObj, statusEl) {
       const entries = Object.entries(cachedNodes);
-      if (!entries.length) { statusEl.textContent = "⚠️ No device added in Devices tab."; return; }
+      if (!entries.length) { statusEl.textContent = "No device connected in Devices menu."; return; }
       const [name, info] = entries[0];
-      statusEl.textContent = `⏳ Sending to ${name}...`;
+      statusEl.textContent = `Sending to ${name}...`;
       try {
         const direct = await fetch(info.ip_url + (cmdObj.endpoint || "/cmd"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(cmdObj)
         });
-        statusEl.textContent = `✅ Sent to ${name} (${direct.status})`;
+        statusEl.textContent = `Sent to ${name} (${direct.status})`;
       } catch (_) {
         const relay = await fetch("/nodes/send", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
           body: JSON.stringify({ target_url: info.ip_url, endpoint: cmdObj.endpoint || "/cmd", payload: cmdObj })
         }).then(r => r.json());
-        statusEl.textContent = (relay.ok ? "✅ " : "ℹ️ ") + relay.response;
+        statusEl.textContent = relay.response;
       }
     }
 
@@ -625,19 +580,19 @@
       const url = document.getElementById("repoUrl").value.trim();
       const st = document.getElementById("cloneStatus");
       if (!url) return;
-      st.textContent = "⏳ Cloning repository...";
+      st.textContent = "Cloning repository...";
       const res = await fetch("/clone-repo", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
         body: JSON.stringify({ repo_url: url })
       });
       const data = await res.json();
-      if (!res.ok) { st.textContent = "❌ " + (data.detail || "Clone failed"); return; }
+      if (!res.ok) { st.textContent = data.detail || "Clone failed"; return; }
       saveCheckpoint();
       Object.assign(files, data.files);
       activeFile = Object.keys(data.files)[0];
       syncFiles();
-      st.textContent = `✅ Imported ${Object.keys(data.files).length} files!`;
+      st.textContent = `Imported ${Object.keys(data.files).length} files.`;
     }
 
     async function inspectBinary(e) {
@@ -656,7 +611,8 @@
       files[data.filename] = data.report;
       activeFile = data.filename;
       syncFiles();
-      inputEl.value = `Reverse engineer ${data.filename}: explain architecture, endpoints, security findings, and rebuild clean source code.`;
+      inputEl.value = `Analyze ${data.filename} and rebuild clean source code.`;
+      sendBtn.classList.add("ready");
     }
 
     function applyAgentDirectives(rawText, commitToDisk = false) {
@@ -679,7 +635,7 @@
 
       if (written.length > 0) {
         if (commitToDisk) syncFiles();
-        displayMd = displayMd.replace(fileRegex, (_, fn) => `\n> ✅ **Built File:** \`${fn.trim()}\`\n`);
+        displayMd = displayMd.replace(fileRegex, (_, fn) => `\n> **Created file:** \`${fn.trim()}\`\n`);
       }
       if (cmds.length > 0) displayMd = displayMd.replace(cmdRegex, "");
       return { displayMd, written, cmds };
@@ -708,10 +664,15 @@
       });
       temp.querySelectorAll("pre").forEach(pre => {
         const w = document.createElement("div"); w.className = "code-wrap";
+        const hdr = document.createElement("div"); hdr.className = "code-header";
+        const c = pre.querySelector("code");
+        const lang = (c && c.className.match(/language-(\w+)/)) ? c.className.match(/language-(\w+)/)[1] : "code";
+        hdr.innerHTML = `<span>${lang}</span>`;
         const b = document.createElement("button"); b.className = "copy-code"; b.textContent = "Copy";
         b.onclick = () => { navigator.clipboard.writeText(pre.innerText); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1200); };
-        pre.parentNode.insertBefore(w, pre); w.appendChild(b); w.appendChild(pre);
-        const c = pre.querySelector("code"); if (c) hljs.highlightElement(c);
+        hdr.appendChild(b);
+        pre.parentNode.insertBefore(w, pre); w.appendChild(hdr); w.appendChild(pre);
+        if (c) hljs.highlightElement(c);
       });
 
       renderMathIn(temp);
@@ -719,7 +680,7 @@
       written.forEach(fn => {
         const card = document.createElement("div");
         card.className = "file-card";
-        card.innerHTML = `<span>📄 ${fn}</span><button>Open</button>`;
+        card.innerHTML = `<span>${fn}</span><button>Open</button>`;
         card.querySelector("button").onclick = () => { activeFile = fn; switchTab("code"); };
         temp.appendChild(card);
       });
@@ -727,7 +688,7 @@
       cmds.forEach(cmd => {
         const card = document.createElement("div");
         card.className = "file-card";
-        card.innerHTML = `<div><strong>📡 Action:</strong> <code>${cmd.action || "trigger"}</code><div class="cmd-st" style="font-size:11px;color:var(--muted);margin-top:2px;">Ready</div></div><button>Send</button>`;
+        card.innerHTML = `<div><strong>Device Action:</strong> <code>${cmd.action || "trigger"}</code><div class="cmd-st" style="font-size:11.5px;color:var(--muted);">Ready</div></div><button>Send</button>`;
         const st = card.querySelector(".cmd-st");
         card.querySelector("button").onclick = () => triggerDeviceCmd(cmd, st);
         temp.appendChild(card);
@@ -738,7 +699,7 @@
     function appendExecCard(container, item) {
       const div = document.createElement("div");
       div.className = "exec-card" + (item.ok ? "" : " fail");
-      div.innerHTML = `<div><strong>${item.ok ? "✅ Passed" : "❌ Failed"}:</strong> <code>${item.file}</code></div><div class="exec-out"></div>`;
+      div.innerHTML = `<div><strong>${item.ok ? "Passed" : "Failed"}:</strong> <code>${item.file}</code></div><div class="exec-out"></div>`;
       div.querySelector(".exec-out").textContent = item.output;
       container.appendChild(div);
     }
@@ -747,34 +708,62 @@
       chatEl.innerHTML = "";
       syncFiles();
       if (history.length === 0) {
-        chatEl.innerHTML = `<div class="msg bot"><div class="md"><p><strong>⚡ C7 Ready.</strong></p><p>Ask me to write code, solve physics/math, or control your ESP32 & TV nodes. Tap <strong>⚙️</strong> above for themes and Owner PIN.</p></div></div>`;
+        chatEl.innerHTML = `
+          <div class="hero">
+            <div>
+              <div class="hero-title">Hello, Goususaklen</div>
+              <div class="hero-sub">How can I help you today?</div>
+            </div>
+            <div class="prompt-grid">
+              <div class="prompt-card" onclick="quickPrompt('Build a clean Python FastAPI backend with SQLite')">
+                <p>Build a Python FastAPI app</p>
+                <div class="prompt-icon">⌘</div>
+              </div>
+              <div class="prompt-card" onclick="quickPrompt('Write solder-free ESP32 code for DHT11 and relay control')">
+                <p>Write solder-free ESP32 code</p>
+                <div class="prompt-icon">◈</div>
+              </div>
+              <div class="prompt-card" onclick="quickPrompt('Explain LC resonance and Q-factor with formulas')">
+                <p>Solve Class 11 Physics</p>
+                <div class="prompt-icon">∑</div>
+              </div>
+              <div class="prompt-card" onclick="switchTab('code')">
+                <p>Open workspace code editor</p>
+                <div class="prompt-icon">↗</div>
+              </div>
+            </div>
+          </div>`;
         return;
       }
       history.forEach(m => {
-        const div = document.createElement("div");
-        div.className = "msg " + (m.role === "user" ? "user" : "bot");
         if (m.role === "user") {
+          const div = document.createElement("div");
+          div.className = "user";
           div.textContent = m.content;
+          chatEl.appendChild(div);
         } else {
+          const row = document.createElement("div");
+          row.className = "bot-row";
+          row.innerHTML = `<div class="sparkle">${SPARKLE_SVG}</div><div class="bot-body"></div>`;
+          const body = row.querySelector(".bot-body");
           if (m.thinking) {
             const d = document.createElement("details");
-            d.innerHTML = `<summary>🧠 Reasoning</summary><div class="think-text"></div>`;
+            d.innerHTML = `<summary>Show thinking</summary><div class="think-text"></div>`;
             d.querySelector(".think-text").textContent = m.thinking;
-            div.appendChild(d);
+            body.appendChild(d);
           }
           const md = document.createElement("div"); md.className = "md";
           md.appendChild(renderMarkdown(m.content, false));
-          div.appendChild(md);
-          (m.execs || []).forEach(ex => appendExecCard(div, ex));
+          body.appendChild(md);
+          (m.execs || []).forEach(ex => appendExecCard(body, ex));
+          chatEl.appendChild(row);
         }
-        chatEl.appendChild(div);
       });
       chatEl.scrollTop = chatEl.scrollHeight;
     }
 
     document.getElementById("form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const btn = document.getElementById("btn");
       if (abortCtrl) { abortCtrl.abort(); abortCtrl = null; return; }
 
       let text = inputEl.value.trim();
@@ -787,19 +776,23 @@
       if (text.startsWith("/reverse ")) text = "Reverse engineer and analyze: " + text.slice(9);
 
       inputEl.value = "";
+      sendBtn.classList.remove("ready");
       history.push({ role: "user", content: text });
       localStorage.setItem("swl_hist", JSON.stringify(history));
       renderChat();
 
-      const botDiv = document.createElement("div");
-      botDiv.className = "msg bot";
-      botDiv.textContent = "⏳ Connecting to C7...";
-      chatEl.appendChild(botDiv);
+      const row = document.createElement("div");
+      row.className = "bot-row";
+      row.innerHTML = `<div class="sparkle spinning">${SPARKLE_SVG}</div><div class="bot-body" style="color:var(--muted);">Just a sec...</div>`;
+      const sparkleEl = row.querySelector(".sparkle");
+      const botDiv = row.querySelector(".bot-body");
+      chatEl.appendChild(row);
       chatEl.scrollTop = chatEl.scrollHeight;
 
       abortCtrl = new AbortController();
-      btn.textContent = "■";
-      btn.classList.add("stop");
+      const timeoutId = setTimeout(() => abortCtrl && abortCtrl.abort("timeout"), 30000);
+      sendBtn.textContent = "■";
+      sendBtn.classList.add("stop");
 
       let buffer = "", fullReply = "", fullThink = "";
       let detailsEl = null, thinkEl = null, mdBox = null;
@@ -821,6 +814,8 @@
           })
         });
 
+        clearTimeout(timeoutId);
+
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
           throw new Error(errData.detail || "HTTP " + res.status);
@@ -837,14 +832,18 @@
           buffer = lines.pop();
 
           for (const line of lines) {
-            if (!line.trim()) continue;
-            const data = JSON.parse(line);
+            const clean = line.replace(/^data:\s*/, "").trim();
+            if (!clean || clean === "[DONE]") continue;
+            let data;
+            try { data = JSON.parse(clean); } catch (_) { continue; }
+
             if (data.type === "thinking") {
               if (!detailsEl) {
                 botDiv.textContent = "";
+                botDiv.style.color = "var(--text)";
                 detailsEl = document.createElement("details");
                 detailsEl.open = true;
-                detailsEl.innerHTML = `<summary>🧠 Thinking...</summary><div class="think-text"></div>`;
+                detailsEl.innerHTML = `<summary>Thinking...</summary><div class="think-text"></div>`;
                 thinkEl = detailsEl.querySelector(".think-text");
                 botDiv.appendChild(detailsEl);
               }
@@ -852,22 +851,23 @@
               thinkEl.textContent = fullThink;
               thinkEl.scrollTop = thinkEl.scrollHeight;
             } else if (data.type === "error") {
-              botDiv.textContent = "⚠️ Error: " + data.text;
+              botDiv.style.color = "#f28b82";
+              botDiv.textContent = "Backend Error: " + data.text;
             } else if (data.type === "exec") {
               execLogs.push(data);
               appendExecCard(botDiv, data);
-            } else if (data.type === "answer") {
+            } else if (data.type === "answer" || data.reply || data.content) {
               if (detailsEl) detailsEl.open = false;
               if (!mdBox) {
-                if (!detailsEl) botDiv.textContent = "";
+                if (!detailsEl) { botDiv.textContent = ""; botDiv.style.color = "var(--text)"; }
                 mdBox = document.createElement("div"); mdBox.className = "md";
                 botDiv.appendChild(mdBox);
               }
-              fullReply += data.text;
+              fullReply += (data.text || data.reply || data.content || "");
               mdBox.innerHTML = marked.parse(
                 fullReply
-                  .replace(/<<<WRITE_FILE:[^>]+>>>[\s\S]*?(<<<END_FILE>>>|$)/g, "\n*✍️ Building file...*\n")
-                  .replace(/<<<DEVICE_CMD:[^>]+>>>/g, "\n*📡 Preparing command...*\n")
+                  .replace(/<<<WRITE_FILE:[^>]+>>>[\s\S]*?(<<<END_FILE>>>|$)/g, "\n*Writing file...*\n")
+                  .replace(/<<<DEVICE_CMD:[^>]+>>>/g, "\n*Preparing device action...*\n")
               );
             }
             chatEl.scrollTop = chatEl.scrollHeight;
@@ -878,18 +878,22 @@
           history.push({ role: "assistant", content: fullReply, thinking: fullThink, execs: execLogs });
           localStorage.setItem("swl_hist", JSON.stringify(history));
           renderChat();
-        } else if (!botDiv.textContent.startsWith("⚠️")) {
-          botDiv.textContent = "⚠️ Server returned an empty response. Check API keys or Render logs.";
+        } else if (!botDiv.textContent.startsWith("Backend Error:")) {
+          botDiv.style.color = "#f28b82";
+          botDiv.textContent = "No response received from /chat. Check Render logs or API keys.";
         }
       } catch (err) {
-        if (err.name !== "AbortError") {
-          botDiv.textContent = "⚠️ Error: " + err.message;
-          history.pop();
-        }
+        clearTimeout(timeoutId);
+        botDiv.style.color = "#f28b82";
+        botDiv.textContent = (err === "timeout" || err.name === "AbortError")
+          ? "Request timed out (Render may still be waking up—tap send again)."
+          : "Error: " + err.message;
+        history.pop();
       } finally {
+        sparkleEl.classList.remove("spinning");
         abortCtrl = null;
-        btn.textContent = "➤";
-        btn.classList.remove("stop");
+        sendBtn.textContent = "↑";
+        sendBtn.classList.remove("stop");
       }
     });
 
