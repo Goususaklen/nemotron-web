@@ -268,59 +268,59 @@ async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = He
         return prompt
 
     def generate():
+        yield json.dumps({"type": "status", "text": "Connected to C7"}) + "\n"
         workspace = dict(req.files)
         convo = list(req.messages)
         max_rounds = 3 if req.auto_heal else 1
 
+        providers = [
+            (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=8.0), "meta/llama-3.3-70b-instruct", None),
+            (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=10.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": chat_kwargs}),
+        ]
+        if os.environ.get("GROQ_API_KEY", "").strip():
+            providers.insert(0, (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=os.environ["GROQ_API_KEY"].strip(), timeout=8.0), "llama-3.3-70b-versatile", None))
+        if os.environ.get("GEMINI_API_KEY", "").strip():
+            providers.insert(0, (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=os.environ["GEMINI_API_KEY"].strip(), timeout=8.0), "gemini-2.5-flash", None))
+        if os.environ.get("OPENROUTER_API_KEY", "").strip():
+            providers.append((OpenAI(base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"].strip(), timeout=10.0), "meta-llama/llama-3.3-70b-instruct:free", None))
+
         for round_idx in range(max_rounds):
             full_messages = [{"role": "system", "content": build_system(workspace)}] + convo
             round_answer = ""
+            succeeded = False
+            last_err = None
 
-            try:
-                providers = [
-                    (client, "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": chat_kwargs}),
-                    (client, "meta/llama-3.3-70b-instruct", None),
-                ]
-                if os.environ.get("GROQ_API_KEY", "").strip():
-                    providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=os.environ["GROQ_API_KEY"].strip(), timeout=15.0), "llama-3.3-70b-versatile", None))
-                if os.environ.get("GEMINI_API_KEY", "").strip():
-                    providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=os.environ["GEMINI_API_KEY"].strip(), timeout=15.0), "gemini-2.5-flash", None))
-                if os.environ.get("OPENROUTER_API_KEY", "").strip():
-                    providers.append((OpenAI(base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"].strip(), timeout=15.0), "meta-llama/llama-3.3-70b-instruct:free", None))
+            for p_client, p_model, p_extra in providers:
+                try:
+                    kwargs = dict(
+                        model=p_model,
+                        messages=full_messages,
+                        temperature=0.7,
+                        top_p=0.95,
+                        max_tokens=8192,
+                        stream=True,
+                    )
+                    if p_extra:
+                        kwargs["extra_body"] = p_extra
+                    completion = p_client.chat.completions.create(**kwargs)
+                    for chunk in completion:
+                        if not chunk.choices:
+                            continue
+                        delta = chunk.choices[0].delta
+                        reasoning = getattr(delta, "reasoning_content", None)
+                        if reasoning:
+                            yield json.dumps({"type": "thinking", "text": reasoning}) + "\n"
+                        if delta.content is not None:
+                            round_answer += delta.content
+                            yield json.dumps({"type": "answer", "text": delta.content}) + "\n"
+                    succeeded = True
+                    break
+                except Exception as pe:
+                    last_err = f"{p_model}: {pe}"
+                    continue
 
-                completion = None
-                last_err = None
-                for p_client, p_model, p_extra in providers:
-                    try:
-                        kwargs = dict(
-                            model=p_model,
-                            messages=full_messages,
-                            temperature=0.7,
-                            top_p=0.95,
-                            max_tokens=8192,
-                            stream=True,
-                        )
-                        if p_extra:
-                            kwargs["extra_body"] = p_extra
-                        completion = p_client.chat.completions.create(**kwargs)
-                        break
-                    except Exception as pe:
-                        last_err = pe
-                        continue
-                if completion is None:
-                    raise last_err or RuntimeError("All AI providers timed out.")
-                for chunk in completion:
-                    if not chunk.choices:
-                        continue
-                    delta = chunk.choices[0].delta
-                    reasoning = getattr(delta, "reasoning_content", None)
-                    if reasoning:
-                        yield json.dumps({"type": "thinking", "text": reasoning}) + "\n"
-                    if delta.content is not None:
-                        round_answer += delta.content
-                        yield json.dumps({"type": "answer", "text": delta.content}) + "\n"
-            except Exception as e:
-                yield json.dumps({"type": "error", "text": str(e)}) + "\n"
+            if not succeeded:
+                yield json.dumps({"type": "error", "text": last_err or "All providers failed."}) + "\n"
                 return
 
             edits = re.findall(r"<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]*?)<<<END_FILE>>>", round_answer)
@@ -337,18 +337,12 @@ async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = He
             if not last_py:
                 break
 
-            ran_file, ok, output = run_python_workspace(workspace, last_py)
-            if ran_file:
-                yield json.dumps({"type": "exec", "file": ran_file, "ok": ok, "output": output}) + "\n"
+            ok, out = run_python_sandbox(last_py, workspace)
+            yield json.dumps({"type": "exec", "file": last_py, "ok": ok, "output": out}) + "\n"
             if ok:
                 break
-
             convo.append({"role": "assistant", "content": round_answer})
-            convo.append({
-                "role": "user",
-                "content": f"Auto-test of `{ran_file}` failed:\n```\n{output}\n```\nFix the error and output the updated file via <<<WRITE_FILE>>>."
-            })
-            yield json.dumps({"type": "answer", "text": f"\n\n---\n### 🔄 Self-Healing Pass {round_idx + 2}...\n"}) + "\n"
+            convo.append({"role": "user", "content": f"Execution of {last_py} failed:\n{out}\nFix the bug and output the full corrected file."})
 
     return StreamingResponse(generate(), media_type="application/x-ndjson")
 
