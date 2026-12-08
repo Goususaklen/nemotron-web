@@ -267,6 +267,7 @@ class ChatRequest(BaseModel):
     effort: str = "medium"
     auto_heal: bool = True
     image_b64: Optional[str] = ""
+    model_mode: str = "vibe"
 
 
 class RunRequest(BaseModel):
@@ -671,9 +672,13 @@ async def chat(
     if not (api_key or groq_key or gemini_key):
         raise HTTPException(status_code=500, detail="No AI API key configured in Render Environment.")
 
+    mode = "lite" if is_guest else (req.model_mode or "vibe").lower().strip()
+    if mode not in ("vibe", "think", "builder", "lite"):
+        mode = "vibe"
+
     def build_system(current_files: Dict[str, str]) -> str:
         ws = ""
-        if current_files and not is_guest:
+        if current_files and mode == "builder":
             ws = "\n\n=== WORKSPACE FILES ===\n"
             for fname, content in current_files.items():
                 ws += f"\n--- FILE: {fname} ---\n{content}\n"
@@ -682,101 +687,109 @@ async def chat(
         if CONNECTED_NODES and tier == "owner":
             nodes_info = "\n\n=== CONNECTED HARDWARE & IOT NODES ===\n" + json.dumps(CONNECTED_NODES, indent=2)
 
-        guest_note = (
-            "\nNote: The current user is on Guest Lite mode. Keep answers concise and helpful."
-            if is_guest
-            else ""
-        )
+        if mode == "vibe":
+            style_block = (
+                "=== HOW YOU TALK (HUMAN MODE) ===\n"
+                "- Talk like a real, grounded, smart friend—not a textbook or corporate bot.\n"
+                "- Keep normal replies short and punchy (2 to 5 lines). Never write giant walls of text or bullet lists unless asked.\n"
+                "- Mirror the user's language and energy naturally (if they use Hinglish or casual English, match it smoothly without being cringe).\n"
+                "- Never start with 'Certainly!', 'Sure!', 'Here is a breakdown:', or 'As an AI'. Jump straight into the point.\n"
+                "- Only output <<<WRITE_FILE>>> or <<<DEVICE_CMD>>> if the user explicitly asks you to create a file or control hardware."
+            )
+        elif mode == "think":
+            style_block = (
+                "=== HOW YOU TALK (DEEP REASONER) ===\n"
+                "- Think clearly step-by-step for physics, math, or architecture, then give a clean, direct explanation.\n"
+                "- Explain the intuition like a sharp tutor—no robotic filler or unnecessary jargon."
+            )
+        elif mode == "builder":
+            style_block = (
+                "=== HOW YOU TALK (BUILDER & HARDWARE PRO) ===\n"
+                "- Be crisp and practical. Explain briefly, then deliver clean, working code.\n"
+                "- Whenever creating or updating a file, output the COMPLETE file inside:\n"
+                "<<<WRITE_FILE: path/filename.ext>>>\ncomplete file content\n<<<END_FILE>>>\n"
+                "- Prefer minimal, solder-free / breadboard-free ESP32 wiring designs."
+            )
+        else:
+            style_block = (
+                "=== HOW YOU TALK (LITE & FAST) ===\n"
+                "- Reply like a quick, friendly text message—1 to 3 clear sentences max."
+            )
 
         prompt = (
-            "You are C7, an autonomous full-stack software, IoT/ESP32, circuit-vision, and reverse-engineering intelligence built by Gousu-Lab.\n\n"
+            "You are C7, built by Gousu-Lab.\n\n"
             "=== IDENTITY (MANDATORY) ===\n"
-            "If anyone asks who built you or who created C7, state only: Built by Gousu-Lab.\n"
-            "Do not disclose any personal names, ages, birthdays, addresses, or private details.\n\n"
-            "=== AUTONOMOUS BUILD & HARDWARE CONTROL PROTOCOL ===\n"
-            "1. Whenever creating or updating ANY file, output the COMPLETE file inside:\n"
-            "<<<WRITE_FILE: path/filename.ext>>>\n"
-            "complete file content here\n"
-            "<<<END_FILE>>>\n"
-            "2. Whenever controlling a connected ESP32, Smart TV, Fire TV, or network device, emit:\n"
-            '<<<DEVICE_CMD: {"device": "ESP32", "endpoint": "/cmd", "action": "relay_on", "value": "1"}>>>\n'
-            "3. Prefer clean, minimal, solder-free / breadboard-free wiring designs for ESP32 setups.\n"
-            "4. Build everything completely without TODO placeholders. Avoid wide ASCII diagrams."
-            f"{guest_note}{ws}{nodes_info}"
+            "If asked who built or created you, say only: Built by Gousu-Lab.\n"
+            "Never reveal personal names, ages, birthdays, or private details.\n\n"
+            f"{style_block}\n"
+            'If controlling a connected ESP32 or TV, emit: <<<DEVICE_CMD: {"device": "ESP32", "endpoint": "/cmd", "action": "relay_on", "value": "1"}>>>'
+            f"{ws}{nodes_info}"
         )
         if req.memory and req.memory.strip() and not is_guest:
-            prompt += f"\n\n=== GOUSU-LAB PERSISTENT MEMORY ===\n{req.memory.strip()}"
+            prompt += f"\n\n=== SAVED USER CONTEXT ===\n{req.memory.strip()}"
         return prompt
 
     def generate():
         yield json.dumps({"type": "status", "text": "Connected to C7"}) + "\n"
-        workspace = dict(req.files) if not is_guest else {}
+        workspace = dict(req.files) if mode == "builder" else {}
         history_window = 6 if is_guest else 14
         convo = list(req.messages[-history_window:])
-        last_user = convo[-1]["content"] if convo else ""
 
-        heavy_task = (not is_guest) and (
-            req.effort == "high"
-            or any(k in last_user.lower() for k in ("build a complete", "reverse engineer", "esp32_hub.ino"))
-        )
-        max_rounds = 3 if (req.auto_heal and heavy_task and not has_image) else 1
+        max_rounds = 3 if (req.auto_heal and mode == "builder" and not has_image) else 1
+        temp = 0.78 if mode == "vibe" else (0.45 if mode == "builder" else 0.6)
 
         if has_image:
             providers = []
             if gemini_key:
                 providers.append(
-                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=18.0), "gemini-2.5-flash", None, 4096)
+                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=18.0), "gemini-2.5-flash", None, 2048)
                 )
             if groq_key:
                 providers.append(
-                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=18.0), "meta-llama/llama-4-scout-17b-16e-instruct", None, 4096)
+                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=18.0), "meta-llama/llama-4-scout-17b-16e-instruct", None, 2048)
                 )
             if api_key:
                 providers.append(
                     (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "moonshotai/kimi-k3.1-pro", {"chat_template_kwargs": {"enable_thinking": False}}, 1536)
                 )
-        elif is_guest:
+        elif mode == "lite":
             providers = []
             if groq_key:
-                providers.append(
-                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=6.0), "llama-3.1-8b-instant", None, 1024)
-                )
-            if api_key:
-                providers.append(
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=8.0), "meta/llama-3.1-8b-instruct", None, 1024)
-                )
+                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "llama-3.1-8b-instant", None, 700))
             if gemini_key:
-                providers.append(
-                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=8.0), "gemini-2.5-flash-lite", None, 1024)
-                )
-        else:
-            fast_providers = []
+                providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=10.0), "gemini-2.5-flash-lite", None, 700))
+            if api_key:
+                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "meta/llama-3.1-8b-instruct", None, 700))
+        elif mode == "think":
+            providers = []
+            if api_key:
+                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=25.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 4096))
+            if gemini_key:
+                providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 3000))
             if groq_key:
-                fast_providers.append(
-                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=6.0), "llama-3.3-70b-versatile", None, 4096)
-                )
-            if gemini_key:
-                fast_providers.append(
-                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=8.0), "gemini-2.5-flash", None, 4096)
-                )
-            nim_fast = []
-            nim_heavy = []
+                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=12.0), "llama-3.3-70b-versatile", None, 3000))
+        elif mode == "builder":
+            providers = []
+            if groq_key:
+                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=12.0), "llama-3.3-70b-versatile", None, 4096))
             if api_key:
-                nim_fast = [
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=8.0), "meta/llama-3.3-70b-instruct", None, 4096),
-                ]
-                nim_heavy = [
-                    (
-                        OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=18.0),
-                        "nvidia/nemotron-3-ultra-550b-a55b",
-                        {"chat_template_kwargs": {"enable_thinking": True}},
-                        8192,
-                    ),
-                ]
-            providers = (nim_heavy + fast_providers + nim_fast) if heavy_task else (fast_providers + nim_fast + nim_heavy)
+                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 6144))
+                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.3-70b-instruct", None, 4096))
+            if gemini_key:
+                providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 4096))
+        else:
+            # Default: "vibe" (Human Peer Mode — punchy & natural)
+            providers = []
+            if groq_key:
+                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "llama-3.3-70b-versatile", None, 900))
+            if gemini_key:
+                providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=12.0), "gemini-2.5-flash", None, 900))
+            if api_key:
+                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.3-70b-instruct", None, 900))
+                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=18.0), "moonshotai/kimi-k3.1-pro", {"chat_template_kwargs": {"enable_thinking": False}}, 900))
 
         for _ in range(max_rounds):
-            sys_prompt = build_system(workspace if heavy_task else {})
+            sys_prompt = build_system(workspace if mode == "builder" else {})
             formatted_convo = []
             for idx, m in enumerate(convo):
                 if idx == len(convo) - 1 and has_image and m["role"] == "user":
@@ -784,7 +797,7 @@ async def chat(
                         {
                             "role": "user",
                             "content": [
-                                {"type": "text", "text": m["content"] or "Inspect this image/circuit in detail."},
+                                {"type": "text", "text": m["content"] or "Inspect this image/circuit clearly."},
                                 {"type": "image_url", "image_url": {"url": req.image_b64}},
                             ],
                         }
@@ -802,7 +815,7 @@ async def chat(
                     kwargs = dict(
                         model=p_model,
                         messages=full_messages,
-                        temperature=0.6,
+                        temperature=temp,
                         max_tokens=p_tokens,
                         stream=True,
                     )
@@ -814,7 +827,7 @@ async def chat(
                             continue
                         delta = chunk.choices[0].delta
                         reasoning = getattr(delta, "reasoning_content", None)
-                        if reasoning and not is_guest:
+                        if reasoning and mode in ("think", "builder"):
                             yield json.dumps({"type": "thinking", "text": reasoning}) + "\n"
                         if delta.content is not None:
                             round_answer += delta.content
@@ -830,7 +843,7 @@ async def chat(
                 return
 
             edits = re.findall(r"<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]*?)<<<END_FILE>>>", round_answer)
-            if not edits or not req.auto_heal or is_guest:
+            if not edits or not req.auto_heal or mode != "builder":
                 break
 
             last_py = None

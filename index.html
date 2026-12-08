@@ -33,6 +33,12 @@
     .model-pill { display: flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 500; cursor: pointer; }
     .model-pill span { font-size: 11px; color: var(--muted); background: var(--surface); padding: 2px 7px; border-radius: 6px; font-weight: 600; }
 
+    .model-menu { position: fixed; top: 58px; left: 14px; width: 265px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 8px; display: none; flex-direction: column; gap: 4px; z-index: 55; box-shadow: 0 12px 30px rgba(0,0,0,0.55); }
+    .model-menu.open { display: flex; }
+    .m-opt { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; border: none; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+    .m-opt:hover, .m-opt.active { background: var(--surface-hover); }
+    .m-opt-top { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; font-weight: 600; }
+    .m-opt-sub { font-size: 11.5px; color: var(--muted); }
     .account-btn { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12.5px; font-weight: 500; cursor: pointer; }
     .avatar-dot { width: 24px; height: 24px; border-radius: 50%; background: var(--grad); color: #fff; font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center; }
 
@@ -149,7 +155,25 @@
   <header>
     <div class="hdr-left">
       <button type="button" class="icon-circle" onclick="toggleSidebar()">☰</button>
-      <div class="model-pill" onclick="switchTab('chat')">C7 <span>Gousu-Lab</span></div>
+      <div class="model-pill" onclick="toggleModelMenu()">C7 <span id="activeModelBadge">Vibe ▾</span></div>
+  <div class="model-menu" id="modelMenu">
+    <button type="button" class="m-opt active" id="mOptVibe" onclick="selectModel('vibe')">
+      <div class="m-opt-top"><span>✦ C7 Vibe</span><span style="color:var(--blue);font-size:11px;">Human</span></div>
+      <div class="m-opt-sub">Natural, chill, short human replies</div>
+    </button>
+    <button type="button" class="m-opt" id="mOptThink" onclick="selectModel('think')">
+      <div class="m-opt-top"><span>◈ C7 Think</span><span style="color:#c58af9;font-size:11px;">550B</span></div>
+      <div class="m-opt-sub">Deep reasoning for Physics &amp; logic</div>
+    </button>
+    <button type="button" class="m-opt" id="mOptBuilder" onclick="selectModel('builder')">
+      <div class="m-opt-top"><span>⌘ C7 Builder</span><span style="color:#81c995;font-size:11px;">Code/IoT</span></div>
+      <div class="m-opt-sub">Creates files, ESP32 &amp; runs sandbox</div>
+    </button>
+    <button type="button" class="m-opt" id="mOptLite" onclick="selectModel('lite')">
+      <div class="m-opt-top"><span>⚡ C7 Lite</span><span style="color:var(--muted);font-size:11px;">Fast</span></div>
+      <div class="m-opt-sub">Instant 1-sec replies (Guest tier)</div>
+    </button>
+  </div>
     </div>
     <button type="button" class="account-btn" onclick="openAuthModal()">
       <span class="avatar-dot" id="avatarDot">✦</span>
@@ -332,6 +356,37 @@
     let cachedNodes = {};
     let abortCtrl = null;
     let pendingImageB64 = "";
+    let selectedModel = localStorage.getItem("c7_model") || "vibe";
+    const MODEL_LABELS = { vibe: "Vibe ▾", think: "Think ▾", builder: "Builder ▾", lite: "Lite ▾" };
+
+    function toggleModelMenu() {
+      document.getElementById("modelMenu").classList.toggle("open");
+    }
+
+    function selectModel(m) {
+      const isGuest = !(currentUser && authToken) && (localStorage.getItem("swl_pin") || "guest") === "guest";
+      if (isGuest && m !== "lite") {
+        document.getElementById("modelMenu").classList.remove("open");
+        openAuthModal();
+        document.getElementById("authError").textContent = "Sign in with Gmail OTP to unlock Vibe, Think & Builder models.";
+        return;
+      }
+      selectedModel = m;
+      localStorage.setItem("c7_model", m);
+      document.getElementById("activeModelBadge").textContent = MODEL_LABELS[m] || "Vibe ▾";
+      ["vibe", "think", "builder", "lite"].forEach(id => {
+        const el = document.getElementById("mOpt" + id[0].toUpperCase() + id.slice(1));
+        if (el) el.classList.toggle("active", id === m);
+      });
+      document.getElementById("modelMenu").classList.remove("open");
+    }
+
+    document.addEventListener("click", (ev) => {
+      const menu = document.getElementById("modelMenu");
+      if (menu && menu.classList.contains("open") && !ev.target.closest(".model-pill") && !ev.target.closest("#modelMenu")) {
+        menu.classList.remove("open");
+      }
+    });
 
     const chatEl = document.getElementById("chat");
     const editor = document.getElementById("editor");
@@ -498,6 +553,7 @@
       } else if (pin === "guest") {
         dot.textContent = "✦";
         lbl.textContent = "Guest • Lite";
+        selectedModel = "lite";
       } else {
         dot.textContent = "✦";
         lbl.textContent = "Sign in";
@@ -1093,7 +1149,8 @@
             files,
             memory: localStorage.getItem("swl_mem") || "",
             nodes: cachedNodes,
-            image_b64: imageToSend
+            image_b64: imageToSend,
+            model_mode: selectedModel
           })
         });
         clearTimeout(timeoutId);
@@ -1173,6 +1230,7 @@
       }
     });
 
+    document.getElementById("activeModelBadge").textContent = MODEL_LABELS[selectedModel] || "Vibe ▾";
     renderChat();
     checkAuth();
     loadNodes();
