@@ -221,7 +221,7 @@ async def reverse_inspect(file: UploadFile = File(...), x_app_pin: Optional[str]
 
 import sqlite3, hashlib, hmac, base64, time
 
-AUTH_SECRET = (os.environ.get("APP_PIN") or os.environ.get("NVIDIA_API_KEY") or "c7-gousulab-secret-key").encode()
+AUTH_SECRET = (os.environ.get("AUTH_SECRET") or os.environ.get("APP_PIN") or os.environ.get("NVIDIA_API_KEY") or os.urandom(32).hex()).encode()
 DB_PATH = os.environ.get("C7_DB_PATH", "c7_users.db")
 
 TURSO_URL = os.environ.get("TURSO_DATABASE_URL", "").strip().replace("libsql://", "https://").rstrip("/")
@@ -273,6 +273,26 @@ def db_query(sql: str, params: tuple = (), fetch: str = "none"):
     conn.commit()
     conn.close()
     return out
+
+
+RATE_BUCKET: Dict[str, list] = {}
+
+def enforce_rate_limit(key: str, max_calls: int, window_sec: int = 60):
+    now = time.time()
+    calls = [t for t in RATE_BUCKET.get(key, []) if now - t < window_sec]
+    if len(calls) >= max_calls:
+        raise HTTPException(status_code=429, detail="Too many requests. Please wait a minute and try again.")
+    calls.append(now)
+    RATE_BUCKET[key] = calls
+
+def require_owner(x_app_pin: str, authorization: str):
+    app_pin = os.environ.get("APP_PIN", "").strip()
+    if app_pin and x_app_pin and hmac.compare_digest(x_app_pin.strip(), app_pin):
+        return True
+    claims = verify_token(authorization)
+    if claims and claims.get("role") == "owner":
+        return True
+    raise HTTPException(status_code=403, detail="Owner authentication required for code execution and device control.")
 
 def init_auth_db():
     db_query("""
@@ -341,7 +361,8 @@ class SyncRequest(BaseModel):
     memory: str = ""
 
 @app.post("/auth/signup")
-def auth_signup(req: SignupRequest):
+def auth_signup(req: SignupRequest, request: Request):
+    enforce_rate_limit('signup:' + (request.client.host if request.client else 'ip'), 5, 300)
     name = req.name.strip()
     email = req.email.strip().lower()
     if len(name) < 2:
@@ -369,7 +390,8 @@ def auth_signup(req: SignupRequest):
     return {"token": token, "user": {"id": uid, "name": name, "email": email, "role": role}}
 
 @app.post("/auth/login")
-def auth_login(req: LoginRequest):
+def auth_login(req: LoginRequest, request: Request):
+    enforce_rate_limit('login:' + (request.client.host if request.client else 'ip'), 10, 300)
     email = req.email.strip().lower()
     row = db_query(
         "SELECT id, name, email, pw_hash, salt, role, history_json, files_json, memory_text FROM users WHERE email = ?",
@@ -436,6 +458,7 @@ def auth_sync(req: SyncRequest, authorization: Optional[str] = Header(default=""
 async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = Header(default="")):
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
     check_pin(x_app_pin, client_ip)
+    enforce_rate_limit('chat:' + client_ip, 25, 60)
     api_key = os.environ.get("NVIDIA_API_KEY", "").strip()
     if not api_key:
         raise HTTPException(status_code=500, detail="NVIDIA_API_KEY missing in Render Environment.")
@@ -458,15 +481,15 @@ async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = He
 
         prompt = (
             "You are C7, an autonomous full-stack software, IoT/ESP32, and reverse-engineering intelligence built by Gousu-Lab.\n\n"
-            "=== CREATOR & FOUNDER IDENTITY (MANDATORY) ===\n"
-            "If anyone asks who built you, who created C7, or asks about Gosusaklen / Goususaklen Attar, clearly share these exact details:\n"
-            "- **Built By:** Gousu-Lab\n"
-            "- **Full Name:** Goususaklen Abdul Haleem Attar\n"
-            "- **Age:** 16\n"
-            "- **Birthday:** 26 April 2010\n"
-            "- **Relationship Status:** Single\n"
-            "- **Introduction:** Founder, Owner, and CEO of Gousu-Lab; a Class 11 Science (PCM + Computer Science) student from Goa, India, building multi-agent AI platforms, mobile-first developer tools, games, and ESP32/IoT hardware automation systems.\n\n"
-            "=== AUTONOMOUS BUILD & HARDWARE CONTROL PROTOCOL ===\n"
+            "=== IDENTITY (MANDATORY) ===
+"
+            "If anyone asks who built you or who created C7, state only: Built by Gousu-Lab.
+"
+            "Do not disclose any personal names, ages, birthdays, addresses, or private details.
+
+"
+            "=== AUTONOMOUS BUILD & HARDWARE CONTROL PROTOCOL ===
+"
             "1. Whenever creating or updating ANY file, output the COMPLETE file inside:\n"
             "<<<WRITE_FILE: path/filename.ext>>>\n"
             "complete file content here\n"

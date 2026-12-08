@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#131314" />
   <title>C7</title>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
@@ -259,7 +260,7 @@
     <button class="nav-item" onclick="openMem()"><span>◉ &nbsp;Saved Memory</span></button>
     <button class="nav-item" onclick="undoCheckpoint()"><span>↺ &nbsp;Undo Last File</span></button>
     <button class="nav-item" onclick="openAuthModal()"><span>👤 &nbsp;Account &amp; Sync</span></button>
-    <div class="side-footer">C7 • Built by Gousu-Lab<br>Goususaklen Abdul Haleem Attar</div>
+    <div class="side-footer">C7 • Built by Gousu-Lab</div>
   </aside>
 
   <!-- 1. GEMINI CHAT VIEW -->
@@ -923,7 +924,7 @@
     function renderMarkdown(raw, commitToDisk = false) {
       const { displayMd, written, cmds } = applyAgentDirectives(raw || "", commitToDisk);
       const temp = document.createElement("div");
-      temp.innerHTML = marked.parse(displayMd);
+      temp.innerHTML = DOMPurify.sanitize(marked.parse(displayMd);
 
       temp.querySelectorAll("table").forEach(tbl => {
         const w = document.createElement("div"); w.className = "table-wrap";
@@ -974,12 +975,12 @@
     function renderChat() {
       chatEl.innerHTML = "";
       syncFiles();
-      const greetName = (currentUser && currentUser.name) ? currentUser.name.split(" ")[0] : "Goususaklen";
+      const greetName = (currentUser && currentUser.name) ? currentUser.name.split(" ")[0] : "to C7";
       if (history.length === 0) {
         chatEl.innerHTML = `
           <div class="hero">
             <div>
-              <div class="hero-title">Hello, ${greetName}</div>
+              <div class="hero-title">Welcome ${greetName}</div>
               <div class="hero-sub">How can I help you today?</div>
             </div>
             <div class="prompt-grid">
@@ -1135,10 +1136,10 @@
                 botDiv.appendChild(mdBox);
               }
               fullReply += (data.text || data.reply || data.content || "");
-              mdBox.innerHTML = marked.parse(
+              mdBox.innerHTML = DOMPurify.sanitize(marked.parse(
                 fullReply
                   .replace(/<<<WRITE_FILE:[^>]+>>>[\s\S]*?(<<<END_FILE>>>|$)/g, "\n*Writing file...*\n")
-                  .replace(/<<<DEVICE_CMD:[^>]+>>>/g, "\n*Preparing device action...*\n")
+                  .replace(/<<<DEVICE_CMD:[^>]+>>>/g, "\n*Preparing device action...*\n"))
               );
             }
             chatEl.scrollTop = chatEl.scrollHeight;
