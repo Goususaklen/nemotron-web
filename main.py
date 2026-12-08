@@ -735,12 +735,6 @@ async def chat(
                 providers.append(
                     (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "moonshotai/kimi-k3.1-pro", None, 4096)
                 )
-                providers.append(
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "mistralai/mistral-small-3.2-24b-instruct-2506", None, 4096)
-                )
-                providers.append(
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "nvidia/nemotron-nano-12b-v2-vl", None, 4096)
-                )
         elif is_guest:
             providers = []
             if groq_key:
@@ -809,7 +803,6 @@ async def chat(
                         model=p_model,
                         messages=full_messages,
                         temperature=0.6,
-                        top_p=0.9,
                         max_tokens=p_tokens,
                         stream=True,
                     )
