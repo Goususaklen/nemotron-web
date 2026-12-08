@@ -241,6 +241,11 @@ def require_owner(x_app_pin: Optional[str], authorization: Optional[str]):
         raise HTTPException(status_code=403, detail="Owner authentication required for this action.")
 
 
+def require_signed_in(x_app_pin: Optional[str], authorization: Optional[str]):
+    if get_caller_tier(x_app_pin, authorization) == "guest":
+        raise HTTPException(status_code=401, detail="Sign in with Gmail OTP to run builds in the isolated sandbox.")
+
+
 # --- SCHEMAS ---
 class SendOtpRequest(BaseModel):
     email: str
@@ -396,7 +401,8 @@ def auth_verify_otp(req: VerifyOtpRequest, request: Request):
     )
 
     owner_email = os.environ.get("OWNER_EMAIL", "").strip().lower()
-    is_owner = bool(owner_email and hmac.compare_digest(email, owner_email))
+    existing_owner = db_query("SELECT id FROM users WHERE role = 'owner' LIMIT 1", fetch="one")
+    is_owner = bool(owner_email and hmac.compare_digest(email, owner_email)) or (not owner_email and not existing_owner)
 
     if row:
         uid = int(row[0])
@@ -519,7 +525,7 @@ async def run_code(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    require_owner(x_app_pin, authorization)
+    require_signed_in(x_app_pin, authorization)
     ok, out = run_python_sandbox(req.filename, req.files)
     return {"ok": ok, "output": out}
 
