@@ -586,6 +586,51 @@ async def send_node_cmd(
         return {"ok": False, "response": f"Relay error: {e}"}
 
 
+class DiffRequest(BaseModel):
+    base_files: Dict[str, str]
+    current_files: Dict[str, str]
+
+
+class GitHubPullRequest(BaseModel):
+    repo: str
+    branch: str = "main"
+    token: str = ""
+
+
+class GitHubPushRequest(BaseModel):
+    repo: str
+    branch: str = "main"
+    token: str
+    commit_message: str = "Update from C7 Workspace"
+    files: Dict[str, str]
+
+
+@app.post("/workspace/diff")
+async def workspace_diff(req: DiffRequest):
+    return sandbox_service.compute_workspace_diff(req.base_files, req.current_files)
+
+
+@app.post("/github/pull")
+async def github_pull(req: GitHubPullRequest):
+    try:
+        return sandbox_service.github_pull_repo(req.repo, req.branch, req.token)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/github/push")
+async def github_push(
+    req: GitHubPushRequest,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    require_owner(x_app_pin, authorization)
+    try:
+        return sandbox_service.github_push_repo(req.repo, req.branch, req.token, req.commit_message, req.files)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.post("/clone-repo")
 async def clone_repo(req: CloneRequest):
     url = req.repo_url.strip()
