@@ -731,13 +731,16 @@ async def chat(
                 providers.append(
                     (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 4096)
                 )
-            if api_key:
-                providers.append(
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.2-90b-vision-instruct", None, 4096)
-                )
             if groq_key:
                 providers.append(
-                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=12.0), "llama-3.2-90b-vision-preview", None, 4096)
+                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=12.0), "meta-llama/llama-4-maverick-17b-128e-instruct", None, 4096)
+                )
+            if api_key:
+                providers.append(
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-4-maverick-17b-128e-instruct", None, 4096)
+                )
+                providers.append(
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-4-scout-17b-16e-instruct", None, 4096)
                 )
         elif is_guest:
             # Guest Lite: lightweight 8B models only, 1024 token cap
