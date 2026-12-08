@@ -49,9 +49,14 @@
     }
     .model-pill span { font-size: 11px; color: var(--muted); background: var(--surface); padding: 2px 7px; border-radius: 6px; font-weight: 600; }
 
-    .role-chip {
-      padding: 6px 12px; border-radius: 99px; border: 1px solid var(--border);
-      background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer;
+    .account-btn {
+      display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px;
+      border-radius: 99px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); font-size: 12.5px; font-weight: 500; cursor: pointer;
+    }
+    .avatar-dot {
+      width: 24px; height: 24px; border-radius: 50%; background: var(--gemini-grad);
+      color: #fff; font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center;
     }
 
     /* SLIDE-OUT SIDEBAR DRAWER */
@@ -163,7 +168,7 @@
 
     /* GEMINI PILL COMPOSER */
     .input-dock { padding: 8px 14px 12px; background: var(--bg); }
-    form {
+    form#form {
       display: flex; align-items: center; gap: 4px;
       background: var(--surface); border-radius: 28px; padding: 6px 8px 6px 10px;
     }
@@ -172,11 +177,11 @@
       color: var(--text); display: flex; align-items: center; justify-content: center; font-size: 18px; cursor: pointer; flex-shrink: 0;
     }
     .pill-btn:active { background: var(--surface-hover); }
-    form input[type="text"] {
+    form#form input[type="text"] {
       flex: 1; background: transparent; border: none; color: var(--text);
       font-size: 16px; padding: 8px 6px; outline: none; min-width: 0;
     }
-    form input::placeholder { color: var(--muted); }
+    form#form input::placeholder { color: var(--muted); }
     .send-circle {
       width: 38px; height: 38px; border-radius: 50%; border: none;
       background: var(--surface-hover); color: var(--text);
@@ -201,15 +206,33 @@
       width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border);
       background: var(--bg); color: var(--text); font-size: 14px; outline: none;
     }
+    .card input:focus, .modal-box input:focus { border-color: var(--blue); }
     .primary-pill {
-      padding: 11px 16px; border-radius: 99px; border: none; background: var(--blue);
-      color: #131314; font-weight: 600; font-size: 13.5px; cursor: pointer;
+      padding: 12px 16px; border-radius: 99px; border: none; background: var(--blue);
+      color: #131314; font-weight: 600; font-size: 14px; cursor: pointer;
     }
 
-    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.75); display: none; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
+    /* AUTH & GENERAL MODALS */
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.78); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
     .modal-bg.open { display: flex; }
-    .modal-box { background: var(--surface); color: var(--text); border-radius: 24px; padding: 20px; width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 14px; }
+    .modal-box { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 24px; padding: 22px; width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 14px; }
     .modal-box textarea { width: 100%; height: 110px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px; font-size: 14px; outline: none; resize: none; }
+
+    .auth-tabs { display: flex; background: var(--bg); padding: 4px; border-radius: 99px; border: 1px solid var(--border); }
+    .auth-tab {
+      flex: 1; padding: 8px; border-radius: 99px; border: none; background: transparent;
+      color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.15s;
+    }
+    .auth-tab.active { background: var(--surface-hover); color: var(--text); }
+    .pw-wrap { position: relative; display: flex; align-items: center; }
+    .pw-wrap input { padding-right: 42px; }
+    .pw-eye {
+      position: absolute; right: 10px; background: transparent; border: none;
+      color: var(--muted); font-size: 16px; cursor: pointer; padding: 4px;
+    }
+    .auth-err { font-size: 12.5px; color: #f28b82; min-height: 16px; }
+    .divider-line { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; }
+    .divider-line::before, .divider-line::after { content: ""; flex: 1; height: 1px; background: var(--border); }
   </style>
 </head>
 <body>
@@ -220,7 +243,10 @@
       <button class="icon-circle" onclick="toggleSidebar()" aria-label="Menu">☰</button>
       <div class="model-pill" onclick="switchTab('chat')">C7 <span>Gousu-Lab</span></div>
     </div>
-    <button class="role-chip" id="roleBadge" onclick="openAuthModal()">Guest</button>
+    <button class="account-btn" id="roleBadge" onclick="openAuthModal()">
+      <span class="avatar-dot" id="avatarDot">✦</span>
+      <span id="roleLabel">Sign in</span>
+    </button>
   </header>
 
   <!-- GEMINI SIDEBAR DRAWER -->
@@ -232,6 +258,7 @@
     <button class="nav-item" id="navNet" onclick="switchTab('net')"><span>◈ &nbsp;ESP32 &amp; Devices</span></button>
     <button class="nav-item" onclick="openMem()"><span>◉ &nbsp;Saved Memory</span></button>
     <button class="nav-item" onclick="undoCheckpoint()"><span>↺ &nbsp;Undo Last File</span></button>
+    <button class="nav-item" onclick="openAuthModal()"><span>👤 &nbsp;Account &amp; Sync</span></button>
     <div class="side-footer">C7 • Built by Gousu-Lab<br>Goususaklen Abdul Haleem Attar</div>
   </aside>
 
@@ -298,7 +325,7 @@
     </div>
   </div>
 
-  <!-- MODALS -->
+  <!-- MEMORY MODAL -->
   <div class="modal-bg" id="memModal">
     <div class="modal-box">
       <div style="font-weight:600; font-size:16px;">Saved Memory</div>
@@ -310,6 +337,7 @@
     </div>
   </div>
 
+  <!-- PREVIEW MODAL -->
   <div class="modal-bg" id="previewModal">
     <div class="modal-box" style="max-width:95vw; height:82dvh;">
       <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -320,15 +348,64 @@
     </div>
   </div>
 
-  <div class="modal-bg" id="pinModal">
+  <!-- SIGN UP & LOGIN MODAL -->
+  <div class="modal-bg" id="authModal">
     <div class="modal-box">
-      <div style="font-weight:600; font-size:17px;">Sign in to C7</div>
-      <div style="font-size:13px; color:var(--muted);">Continue as Guest or unlock Owner access with your PIN.</div>
-      <button class="primary-pill" style="width:100%;" onclick="enterAsGuest()">Continue as Guest</button>
-      <input type="password" id="pinInput" placeholder="Owner PIN" />
-      <div style="display:flex; gap:8px;">
-        <button class="ws-btn" style="flex:1;" onclick="document.getElementById('pinModal').classList.remove('open')">Cancel</button>
-        <button class="primary-pill" style="flex:1;" onclick="savePin()">Unlock</button>
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="avatar-dot">✦</span>
+          <strong style="font-size:17px;">C7 Account</strong>
+        </div>
+        <button class="ws-btn" onclick="closeAuthModal()">✕</button>
+      </div>
+
+      <!-- LOGGED-IN PROFILE VIEW -->
+      <div id="loggedInBox" style="display:none; flex-direction:column; gap:12px;">
+        <div style="background:var(--bg); padding:14px; border-radius:14px; border:1px solid var(--border);">
+          <div id="profName" style="font-weight:600; font-size:16px;"></div>
+          <div id="profEmail" style="font-size:12.5px; color:var(--muted); margin-top:2px;"></div>
+          <div id="profRole" style="font-size:11px; color:var(--blue); margin-top:6px; text-transform:uppercase; font-weight:700;"></div>
+        </div>
+        <button class="primary-pill" onclick="syncAccountNow()">↻ Sync Chats &amp; Files Now</button>
+        <button class="ws-btn" style="text-align:center; color:#f28b82;" onclick="logoutUser()">Log out</button>
+      </div>
+
+      <!-- SIGN UP / LOG IN / PIN FORM -->
+      <div id="authFormsBox" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="auth-tabs">
+          <button type="button" class="auth-tab active" id="tabLogin" onclick="setAuthMode('login')">Log in</button>
+          <button type="button" class="auth-tab" id="tabSignup" onclick="setAuthMode('signup')">Sign up</button>
+          <button type="button" class="auth-tab" id="tabPin" onclick="setAuthMode('pin')">Owner PIN</button>
+        </div>
+
+        <div id="loginFields" style="display:flex; flex-direction:column; gap:10px;">
+          <input type="email" id="loginEmail" placeholder="Email address" autocomplete="email" />
+          <div class="pw-wrap">
+            <input type="password" id="loginPass" placeholder="Password" autocomplete="current-password" />
+            <button type="button" class="pw-eye" onclick="togglePw('loginPass')">👁</button>
+          </div>
+          <button type="button" class="primary-pill" id="loginSubmitBtn" onclick="submitLogin()">Log in</button>
+        </div>
+
+        <div id="signupFields" style="display:none; flex-direction:column; gap:10px;">
+          <input type="text" id="signupName" placeholder="Full name (e.g. Goususaklen)" autocomplete="name" />
+          <input type="email" id="signupEmail" placeholder="Email address" autocomplete="email" />
+          <div class="pw-wrap">
+            <input type="password" id="signupPass" placeholder="Create password (min 6 chars)" autocomplete="new-password" />
+            <button type="button" class="pw-eye" onclick="togglePw('signupPass')">👁</button>
+          </div>
+          <button type="button" class="primary-pill" id="signupSubmitBtn" onclick="submitSignup()">Create account</button>
+        </div>
+
+        <div id="pinFields" style="display:none; flex-direction:column; gap:10px;">
+          <input type="password" id="pinInput" placeholder="Enter Gousu-Lab Owner PIN" />
+          <button type="button" class="primary-pill" onclick="savePin()">Unlock Owner Mode</button>
+        </div>
+
+        <div class="auth-err" id="authError"></div>
+
+        <div class="divider-line">OR</div>
+        <button type="button" class="ws-btn" style="text-align:center; padding:10px;" onclick="enterAsGuest()">Continue as Guest</button>
       </div>
     </div>
   </div>
@@ -342,6 +419,8 @@
     let checkpoints = JSON.parse(localStorage.getItem("swl_cp") || "[]");
     let activeFile = Object.keys(files)[0];
     let history = JSON.parse(localStorage.getItem("swl_hist") || "[]");
+    let currentUser = JSON.parse(localStorage.getItem("c7_user") || "null");
+    let authToken = localStorage.getItem("c7_token") || "";
     let cachedNodes = {};
     let abortCtrl = null;
 
@@ -366,26 +445,209 @@
       else if (!inputEl.value.startsWith("/")) document.getElementById("slashMenu").classList.remove("open");
     });
 
-    function updateRoleBadge() {
-      const p = localStorage.getItem("swl_pin") || "";
-      document.getElementById("roleBadge").textContent = (p && p !== "guest") ? "Owner" : "Guest";
+    function togglePw(id) {
+      const el = document.getElementById(id);
+      el.type = el.type === "password" ? "text" : "password";
     }
-    function openAuthModal() { document.getElementById("pinModal").classList.add("open"); }
+
+    function setAuthMode(mode) {
+      document.getElementById("authError").textContent = "";
+      ["login", "signup", "pin"].forEach(m => {
+        document.getElementById("tab" + m[0].toUpperCase() + m.slice(1)).classList.toggle("active", m === mode);
+        document.getElementById(m + "Fields").style.display = m === mode ? "flex" : "none";
+      });
+    }
+
+    function updateAccountUI() {
+      const dot = document.getElementById("avatarDot");
+      const lbl = document.getElementById("roleLabel");
+      const pin = localStorage.getItem("swl_pin") || "";
+
+      if (currentUser && authToken) {
+        const first = currentUser.name.split(" ")[0];
+        dot.textContent = first[0].toUpperCase();
+        lbl.textContent = first;
+      } else if (pin && pin !== "guest") {
+        dot.textContent = "👑";
+        lbl.textContent = "Owner";
+      } else {
+        dot.textContent = "✦";
+        lbl.textContent = "Sign in";
+      }
+    }
+
+    function openAuthModal() {
+      document.getElementById("sidebar").classList.remove("open");
+      document.getElementById("scrim").classList.remove("open");
+      document.getElementById("authError").textContent = "";
+
+      if (currentUser && authToken) {
+        document.getElementById("loggedInBox").style.display = "flex";
+        document.getElementById("authFormsBox").style.display = "none";
+        document.getElementById("profName").textContent = currentUser.name;
+        document.getElementById("profEmail").textContent = currentUser.email;
+        document.getElementById("profRole").textContent = (currentUser.role || "member") + " account • cloud synced";
+      } else {
+        document.getElementById("loggedInBox").style.display = "none";
+        document.getElementById("authFormsBox").style.display = "flex";
+        setAuthMode("login");
+      }
+      document.getElementById("authModal").classList.add("open");
+    }
+
+    function closeAuthModal() {
+      document.getElementById("authModal").classList.remove("open");
+    }
+
+    async function submitSignup() {
+      const name = document.getElementById("signupName").value.trim();
+      const email = document.getElementById("signupEmail").value.trim();
+      const password = document.getElementById("signupPass").value;
+      const errEl = document.getElementById("authError");
+      const btn = document.getElementById("signupSubmitBtn");
+
+      errEl.textContent = "";
+      btn.textContent = "Creating account...";
+      btn.disabled = true;
+      try {
+        const res = await fetch("/auth/signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, email, password })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Sign up failed");
+
+        authToken = data.token;
+        currentUser = data.user;
+        localStorage.setItem("c7_token", authToken);
+        localStorage.setItem("c7_user", JSON.stringify(currentUser));
+        localStorage.setItem("swl_pin", "guest");
+        await syncAccountNow(true);
+        updateAccountUI();
+        closeAuthModal();
+        renderChat();
+      } catch (e) {
+        errEl.textContent = e.message;
+      } finally {
+        btn.textContent = "Create account";
+        btn.disabled = false;
+      }
+    }
+
+    async function submitLogin() {
+      const email = document.getElementById("loginEmail").value.trim();
+      const password = document.getElementById("loginPass").value;
+      const errEl = document.getElementById("authError");
+      const btn = document.getElementById("loginSubmitBtn");
+
+      errEl.textContent = "";
+      btn.textContent = "Logging in...";
+      btn.disabled = true;
+      try {
+        const res = await fetch("/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Login failed");
+
+        authToken = data.token;
+        currentUser = data.user;
+        localStorage.setItem("c7_token", authToken);
+        localStorage.setItem("c7_user", JSON.stringify(currentUser));
+        localStorage.setItem("swl_pin", "guest");
+
+        if (data.sync) {
+          if (data.sync.history && data.sync.history.length) {
+            history = data.sync.history;
+            localStorage.setItem("swl_hist", JSON.stringify(history));
+          }
+          if (data.sync.files && Object.keys(data.sync.files).length) {
+            files = data.sync.files;
+            activeFile = Object.keys(files)[0];
+            syncFiles();
+          }
+          if (data.sync.memory) {
+            localStorage.setItem("swl_mem", data.sync.memory);
+          }
+        }
+        updateAccountUI();
+        closeAuthModal();
+        renderChat();
+      } catch (e) {
+        errEl.textContent = e.message;
+      } finally {
+        btn.textContent = "Log in";
+        btn.disabled = false;
+      }
+    }
+
+    async function syncAccountNow(silent = false) {
+      if (!authToken) return;
+      try {
+        await fetch("/auth/sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + authToken
+          },
+          body: JSON.stringify({
+            history,
+            files,
+            memory: localStorage.getItem("swl_mem") || ""
+          })
+        });
+        if (!silent) alert("Synced chats, files, and memory to your C7 account!");
+      } catch (_) {}
+    }
+
+    function logoutUser() {
+      authToken = "";
+      currentUser = null;
+      localStorage.removeItem("c7_token");
+      localStorage.removeItem("c7_user");
+      updateAccountUI();
+      closeAuthModal();
+      renderChat();
+    }
+
     function enterAsGuest() {
       localStorage.setItem("swl_pin", "guest");
-      document.getElementById("pinModal").classList.remove("open");
-      updateRoleBadge();
+      closeAuthModal();
+      updateAccountUI();
     }
-    function checkAuth() {
-      updateRoleBadge();
-      if (!localStorage.getItem("swl_pin")) document.getElementById("pinModal").classList.add("open");
-    }
+
     function savePin() {
       const val = document.getElementById("pinInput").value.trim();
       if (!val) return;
       localStorage.setItem("swl_pin", val);
-      document.getElementById("pinModal").classList.remove("open");
-      updateRoleBadge();
+      closeAuthModal();
+      updateAccountUI();
+    }
+
+    async function checkAuth() {
+      updateAccountUI();
+      if (authToken) {
+        try {
+          const res = await fetch("/auth/me", {
+            headers: { "Authorization": "Bearer " + authToken }
+          });
+          if (res.ok) {
+            const data = await res.json();
+            currentUser = data.user;
+            localStorage.setItem("c7_user", JSON.stringify(currentUser));
+            updateAccountUI();
+            return;
+          } else {
+            logoutUser();
+          }
+        } catch (_) {}
+      }
+      if (!localStorage.getItem("swl_pin") && !authToken) {
+        openAuthModal();
+      }
     }
 
     function switchTab(t) {
@@ -402,6 +664,7 @@
     function newChat() {
       history = [];
       localStorage.setItem("swl_hist", "[]");
+      syncAccountNow(true);
       switchTab("chat");
       renderChat();
     }
@@ -415,6 +678,7 @@
     function saveMem() {
       localStorage.setItem("swl_mem", document.getElementById("memInput").value);
       document.getElementById("memModal").classList.remove("open");
+      syncAccountNow(true);
     }
 
     function useCmd(cmd) {
@@ -476,6 +740,7 @@
       files[name.trim()] = "";
       activeFile = name.trim();
       renderWorkspace();
+      syncAccountNow(true);
     }
 
     function deleteCurrentFile() {
@@ -485,6 +750,7 @@
         delete files[activeFile];
         activeFile = Object.keys(files)[0];
         renderWorkspace();
+        syncAccountNow(true);
       }
     }
 
@@ -592,6 +858,7 @@
       Object.assign(files, data.files);
       activeFile = Object.keys(data.files)[0];
       syncFiles();
+      syncAccountNow(true);
       st.textContent = `Imported ${Object.keys(data.files).length} files.`;
     }
 
@@ -707,11 +974,12 @@
     function renderChat() {
       chatEl.innerHTML = "";
       syncFiles();
+      const greetName = (currentUser && currentUser.name) ? currentUser.name.split(" ")[0] : "Goususaklen";
       if (history.length === 0) {
         chatEl.innerHTML = `
           <div class="hero">
             <div>
-              <div class="hero-title">Hello, Goususaklen</div>
+              <div class="hero-title">Hello, ${greetName}</div>
               <div class="hero-sub">How can I help you today?</div>
             </div>
             <div class="prompt-grid">
@@ -799,13 +1067,16 @@
       const execLogs = [];
 
       try {
+        const hdrs = {
+          "Content-Type": "application/json",
+          "X-App-Pin": localStorage.getItem("swl_pin") || "guest"
+        };
+        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+
         const res = await fetch("/chat", {
           method: "POST",
           signal: abortCtrl.signal,
-          headers: {
-            "Content-Type": "application/json",
-            "X-App-Pin": localStorage.getItem("swl_pin") || "guest"
-          },
+          headers: hdrs,
           body: JSON.stringify({
             messages: history.map(m => ({ role: m.role, content: m.content })),
             files,
@@ -877,6 +1148,7 @@
           applyAgentDirectives(fullReply, true);
           history.push({ role: "assistant", content: fullReply, thinking: fullThink, execs: execLogs });
           localStorage.setItem("swl_hist", JSON.stringify(history));
+          syncAccountNow(true);
           renderChat();
         } else if (!botDiv.textContent.startsWith("Backend Error:")) {
           botDiv.style.color = "#f28b82";

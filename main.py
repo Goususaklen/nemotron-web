@@ -218,6 +218,171 @@ async def reverse_inspect(file: UploadFile = File(...), x_app_pin: Optional[str]
     report += "\n## Extracted Strings & Endpoints Sample\n```\n" + "\n".join(decoded_strings[:120]) + "\n```"
     return {"filename": f"RE_{fname}.md", "report": report}
 
+
+import sqlite3, hashlib, hmac, base64, time
+
+AUTH_SECRET = (os.environ.get("APP_PIN") or os.environ.get("NVIDIA_API_KEY") or "c7-gousulab-secret-key").encode()
+DB_PATH = os.environ.get("C7_DB_PATH", "c7_users.db")
+
+def init_auth_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            email TEXT UNIQUE NOT NULL,
+            pw_hash TEXT NOT NULL,
+            salt TEXT NOT NULL,
+            role TEXT DEFAULT 'member',
+            history_json TEXT DEFAULT '[]',
+            files_json TEXT DEFAULT '{}',
+            memory_text TEXT DEFAULT '',
+            created_at REAL
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+init_auth_db()
+
+def hash_password(password: str, salt_hex: str = None) -> tuple[str, str]:
+    if not salt_hex:
+        salt_hex = os.urandom(16).hex()
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), 120_000)
+    return dk.hex(), salt_hex
+
+def make_token(user_id: int, email: str, role: str) -> str:
+    payload = json.dumps({"uid": user_id, "email": email, "role": role, "exp": int(time.time()) + 86400 * 30}).encode()
+    b64 = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+    sig = hmac.new(AUTH_SECRET, b64.encode(), hashlib.sha256).hexdigest()
+    return f"{b64}.{sig}"
+
+def verify_token(auth_header: str) -> Optional[dict]:
+    if not auth_header or not auth_header.startswith("Bearer "):
+        return None
+    token = auth_header.split(" ", 1)[1].strip()
+    if "." not in token:
+        return None
+    b64, sig = token.rsplit(".", 1)
+    expected = hmac.new(AUTH_SECRET, b64.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    padded = b64 + "=" * (-len(b64) % 4)
+    data = json.loads(base64.urlsafe_b64decode(padded).decode())
+    if data.get("exp", 0) < time.time():
+        return None
+    return data
+
+class SignupRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+class SyncRequest(BaseModel):
+    history: list = []
+    files: Dict[str, str] = {}
+    memory: str = ""
+
+@app.post("/auth/signup")
+def auth_signup(req: SignupRequest):
+    name = req.name.strip()
+    email = req.email.strip().lower()
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="Name must be at least 2 characters.")
+    if "@" not in email or "." not in email:
+        raise HTTPException(status_code=400, detail="Enter a valid email address.")
+    if len(req.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+
+    pw_hash, salt = hash_password(req.password)
+    owner_email = os.environ.get("OWNER_EMAIL", "").strip().lower()
+    role = "owner" if (owner_email and email == owner_email) else "member"
+
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cur = conn.execute(
+            "INSERT INTO users (name, email, pw_hash, salt, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, email, pw_hash, salt, role, time.time())
+        )
+        conn.commit()
+        uid = cur.lastrowid
+    except sqlite3.IntegrityError:
+        conn.close()
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    conn.close()
+
+    token = make_token(uid, email, role)
+    return {"token": token, "user": {"id": uid, "name": name, "email": email, "role": role}}
+
+@app.post("/auth/login")
+def auth_login(req: LoginRequest):
+    email = req.email.strip().lower()
+    conn = sqlite3.connect(DB_PATH)
+    row = conn.execute(
+        "SELECT id, name, email, pw_hash, salt, role, history_json, files_json, memory_text FROM users WHERE email = ?",
+        (email,)
+    ).fetchone()
+    conn.close()
+
+    if not row:
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    uid, name, db_email, pw_hash, salt, role, hist_j, files_j, mem_t = row
+    check_hash, _ = hash_password(req.password, salt)
+    if not hmac.compare_digest(check_hash, pw_hash):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    token = make_token(uid, db_email, role)
+    return {
+        "token": token,
+        "user": {"id": uid, "name": name, "email": db_email, "role": role},
+        "sync": {
+            "history": json.loads(hist_j or "[]"),
+            "files": json.loads(files_j or "{}"),
+            "memory": mem_t or ""
+        }
+    }
+
+@app.get("/auth/me")
+def auth_me(authorization: Optional[str] = Header(default="")):
+    claims = verify_token(authorization)
+    if not claims:
+        raise HTTPException(status_code=401, detail="Session expired or invalid.")
+    conn = sqlite3.connect(DB_PATH)
+    row = conn.execute(
+        "SELECT id, name, email, role, history_json, files_json, memory_text FROM users WHERE id = ?",
+        (claims["uid"],)
+    ).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="User not found.")
+    uid, name, email, role, hist_j, files_j, mem_t = row
+    return {
+        "user": {"id": uid, "name": name, "email": email, "role": role},
+        "sync": {
+            "history": json.loads(hist_j or "[]"),
+            "files": json.loads(files_j or "{}"),
+            "memory": mem_t or ""
+        }
+    }
+
+@app.post("/auth/sync")
+def auth_sync(req: SyncRequest, authorization: Optional[str] = Header(default="")):
+    claims = verify_token(authorization)
+    if not claims:
+        raise HTTPException(status_code=401, detail="Not logged in.")
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(
+        "UPDATE users SET history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
+        (json.dumps(req.history[-40:]), json.dumps(req.files), req.memory, claims["uid"])
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
 @app.post("/chat")
 async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = Header(default="")):
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
