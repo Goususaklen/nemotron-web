@@ -312,23 +312,29 @@ def health():
 
 # --- GMAIL OTP AUTH ROUTES ---
 def send_gmail_otp(to_email: str, otp_code: str):
-    smtp_user = os.environ.get("SMTP_EMAIL", "").strip()
-    smtp_pass = os.environ.get("SMTP_APP_PASSWORD", "").strip().replace(" ", "")
-    if not smtp_user or not smtp_pass:
-        raise HTTPException(status_code=500, detail="SMTP_EMAIL or SMTP_APP_PASSWORD missing in Render Environment.")
+    webhook_url = os.environ.get("GMAIL_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        raise HTTPException(status_code=500, detail="GMAIL_WEBHOOK_URL is not set in Render Environment.")
 
-    msg = EmailMessage()
-    msg["Subject"] = f"{otp_code} is your C7 verification code"
-    msg["From"] = f"C7 Security <{smtp_user}>"
-    msg["To"] = to_email
-    msg.set_content(
-        f"Your C7 sign-in verification code is: {otp_code}\n\n"
-        f"This code expires in 5 minutes. Never share it with anyone.\n"
-        f"— Built by Gousu-Lab"
+    payload = json.dumps({
+        "to": to_email,
+        "subject": f"{otp_code} is your C7 verification code",
+        "body": (
+            f"Your C7 sign-in verification code is: {otp_code}\n\n"
+            f"This code expires in 5 minutes. Never share it with anyone.\n"
+            f"— Built by Gousu-Lab"
+        )
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        webhook_url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
     )
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=12) as server:
-        server.login(smtp_user, smtp_pass)
-        server.send_message(msg)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        if resp.status >= 400:
+            raise RuntimeError(f"Gmail relay HTTP {resp.status}")
 
 
 @app.post("/auth/send-otp")
