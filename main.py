@@ -1,232 +1,109 @@
+import base64
+import hashlib
+import hmac
+import io
+import json
 import os
 import re
-import io
-import time
-import json
-import zipfile
+import secrets
+import shutil
+import smtplib
+import sqlite3
 import subprocess
 import tempfile
+import time
 import urllib.request
-from typing import List, Dict, Optional
-from fastapi import FastAPI, HTTPException, Header, UploadFile, File, Request
-from fastapi.responses import HTMLResponse, StreamingResponse, Response
-from pydantic import BaseModel
+import zipfile
+from email.message import EmailMessage
+from typing import Dict, List, Optional
+
+from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
 from openai import OpenAI
+from pydantic import BaseModel
 
-app = FastAPI()
+app = FastAPI(title="C7 • Gousu-Lab")
 
-CONNECTED_NODES: Dict[str, Dict[str, str]] = {}
-GUEST_USAGE: Dict[str, Dict[str, int]] = {}
-GUEST_DAILY_LIMIT = 20
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-class ChatRequest(BaseModel):
-    messages: List[Dict[str, str]]
-    files: Dict[str, str] = {}
-    effort: str = "high"
-    auto_heal: bool = True
-    memory: Optional[str] = ""
+# --- SECRETS & CRYPTOGRAPHY ---
+AUTH_SECRET = (
+    os.environ.get("AUTH_SECRET")
+    or os.environ.get("APP_PIN")
+    or os.environ.get("NVIDIA_API_KEY")
+    or "c7-gousulab-fallback-secret"
+).encode("utf-8")
 
-class RunRequest(BaseModel):
-    filename: str
-    files: Dict[str, str]
-
-class CloneRequest(BaseModel):
-    repo_url: str
-
-class NodeRegisterRequest(BaseModel):
-    name: str
-    ip_url: str
-    device_type: str = "ESP32"
-
-class DeviceCommandRequest(BaseModel):
-    target_url: str
-    endpoint: str = "/cmd"
-    payload: Dict[str, str] = {}
-
-class ZipRequest(BaseModel):
-    files: Dict[str, str]
-
-def check_pin(x_app_pin: Optional[str], client_ip: str = "unknown"):
-    required_pin = os.environ.get("APP_PIN", "").strip()
-    token = (x_app_pin or "").strip()
-    if not required_pin or token == required_pin:
-        return "owner"
-    if token == "guest":
-        day_key = f"{client_ip}:{int(time.time() // 86400)}"
-        rec = GUEST_USAGE.setdefault(day_key, {"count": 0})
-        if rec["count"] >= GUEST_DAILY_LIMIT:
-            raise HTTPException(
-                status_code=429,
-                detail=f"Guest daily limit ({GUEST_DAILY_LIMIT} messages) reached. Tap Guest badge in top bar to unlock Owner PIN."
-            )
-        rec["count"] += 1
-        return "guest"
-    raise HTTPException(status_code=401, detail="Please sign in as Guest or enter the Owner PIN.")
-
-def run_python_workspace(files: Dict[str, str], preferred_file: Optional[str] = None):
-    py_files = [f for f in files if f.endswith(".py")]
-    if not py_files:
-        return None, True, ""
-
-    target_name = preferred_file if (preferred_file and preferred_file in py_files) else (
-        "main.py" if "main.py" in py_files else py_files[-1]
-    )
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        for fname, content in files.items():
-            safe_path = os.path.join(tmpdir, os.path.basename(fname))
-            with open(safe_path, "w", encoding="utf-8") as f:
-                f.write(content)
-
-        target_path = os.path.join(tmpdir, os.path.basename(target_name))
-        script_text = files.get(target_name, "")
-        is_local_hw = any(k in script_text for k in ("adb", "platform-tools", "192.168.", "10.", "serial", "pyserial", "machine"))
-        cmd = ["python3", "-m", "py_compile", target_path] if is_local_hw else ["python3", target_path]
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=tmpdir,
-                capture_output=True,
-                text=True,
-                timeout=8
-            )
-            out = ((proc.stdout or "") + (proc.stderr or "")).strip()
-            msg = "(Syntax verified — ready to run locally in Termux on same Wi-Fi/hotspot)" if is_local_hw else "(Exited with 0 — no output)"
-            return target_name, (proc.returncode == 0), out or msg
-        except subprocess.TimeoutExpired:
-            return target_name, False, "TimeoutError: Script exceeded 8s execution limit."
-        except Exception as e:
-            return target_name, False, f"ExecutionError: {e}"
-
-@app.get("/", response_class=HTMLResponse)
-async def serve_ui():
-    with open("index.html", "r", encoding="utf-8") as f:
-        return f.read()
-
-@app.get("/auth-required")
-async def auth_required():
-    return {"required": bool(os.environ.get("APP_PIN", "").strip())}
-
-@app.get("/nodes")
-async def list_nodes():
-    return {"nodes": CONNECTED_NODES}
-
-@app.post("/nodes/register")
-async def register_node(req: NodeRegisterRequest, x_app_pin: Optional[str] = Header(default="")):
-    check_pin(x_app_pin)
-    url = req.ip_url.strip().rstrip("/")
-    if not url.startswith("http"):
-        url = "http://" + url
-    status = "Registered"
-    try:
-        with urllib.request.urlopen(url, timeout=3) as resp:
-            status = f"Online (HTTP {resp.status})"
-    except Exception:
-        status = "Linked (Local LAN / Tunnel Ready)"
-    CONNECTED_NODES[req.name.strip()] = {
-        "ip_url": url,
-        "device_type": req.device_type,
-        "status": status
-    }
-    return {"nodes": CONNECTED_NODES}
-
-@app.delete("/nodes/{name}")
-async def remove_node(name: str):
-    CONNECTED_NODES.pop(name, None)
-    return {"nodes": CONNECTED_NODES}
-
-@app.post("/nodes/send")
-async def send_node_command(req: DeviceCommandRequest, x_app_pin: Optional[str] = Header(default="")):
-    check_pin(x_app_pin)
-    base = req.target_url.strip().rstrip("/")
-    ep = req.endpoint if req.endpoint.startswith("/") else "/" + req.endpoint
-    full_url = base + ep
-    try:
-        body = json.dumps(req.payload).encode("utf-8")
-        request = urllib.request.Request(
-            full_url,
-            data=body,
-            headers={"Content-Type": "application/json"},
-            method="POST"
-        )
-        with urllib.request.urlopen(request, timeout=5) as resp:
-            return {"ok": True, "response": resp.read().decode("utf-8", errors="ignore")}
-    except Exception as e:
-        return {"ok": False, "response": f"Cloud-to-Device relay failed ({e}). Use direct LAN trigger on phone if on same Wi-Fi."}
-
-@app.post("/clone-repo")
-async def clone_repo(req: CloneRequest, x_app_pin: Optional[str] = Header(default="")):
-    check_pin(x_app_pin)
-    url = req.repo_url.strip().rstrip("/")
-    if not url.startswith("https://github.com/"):
-        raise HTTPException(status_code=400, detail="Provide a valid https://github.com/user/repo URL.")
-
-    allowed_ext = (".py", ".js", ".ts", ".html", ".css", ".json", ".md", ".c", ".cpp", ".ino", ".h", ".sh", ".yml", ".yaml", ".txt")
-    imported: Dict[str, str] = {}
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        try:
-            subprocess.run(
-                ["git", "clone", "--depth", "1", url + ".git", tmpdir],
-                check=True, capture_output=True, text=True, timeout=20
-            )
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Git clone failed: {e}")
-
-        for root, _, filenames in os.walk(tmpdir):
-            if ".git" in root:
-                continue
-            for fn in filenames:
-                if fn.endswith(allowed_ext):
-                    full = os.path.join(root, fn)
-                    rel = os.path.relpath(full, tmpdir)
-                    try:
-                        with open(full, "r", encoding="utf-8", errors="ignore") as f:
-                            content = f.read()
-                        if len(content) <= 45000 and len(imported) < 18:
-                            imported[rel] = content
-                    except Exception:
-                        pass
-
-    if not imported:
-        raise HTTPException(status_code=400, detail="No readable source files found.")
-    return {"files": imported}
-
-@app.post("/reverse-inspect")
-async def reverse_inspect(file: UploadFile = File(...), x_app_pin: Optional[str] = Header(default="")):
-    check_pin(x_app_pin)
-    raw = await file.read()
-    fname = file.filename or "sample.bin"
-    size_kb = round(len(raw) / 1024, 2)
-    magic_hex = raw[:16].hex(" ")
-
-    strings_found = re.findall(rb"[ -~]{5,}", raw)
-    decoded_strings = [s.decode("ascii", errors="ignore") for s in strings_found[:180]]
-
-    archive_entries = []
-    if zipfile.is_zipfile(io.BytesIO(raw)):
-        with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
-            archive_entries = zf.namelist()[:60]
-
-    report = (
-        f"# Reverse Engineering Dossier: `{fname}`\n"
-        f"- **Size:** {size_kb} KB\n"
-        f"- **Header Magic Bytes:** `{magic_hex}`\n"
-    )
-    if archive_entries:
-        report += f"- **Archive / APK Entries ({len(archive_entries)} shown):**\n  `{', '.join(archive_entries)}`\n"
-    report += "\n## Extracted Strings & Endpoints Sample\n```\n" + "\n".join(decoded_strings[:120]) + "\n```"
-    return {"filename": f"RE_{fname}.md", "report": report}
-
-
-import sqlite3, hashlib, hmac, base64, time
-
-AUTH_SECRET = (os.environ.get("AUTH_SECRET") or os.environ.get("APP_PIN") or os.environ.get("NVIDIA_API_KEY") or os.urandom(32).hex()).encode()
-DB_PATH = os.environ.get("C7_DB_PATH", "c7_users.db")
+ENC_MASTER_KEY = hashlib.sha256(
+    (os.environ.get("DATA_ENCRYPTION_KEY") or "").encode("utf-8") + AUTH_SECRET
+).digest()
 
 TURSO_URL = os.environ.get("TURSO_DATABASE_URL", "").strip().replace("libsql://", "https://").rstrip("/")
 TURSO_TOKEN = os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+DB_PATH = os.environ.get("C7_DB_PATH", "c7_users.db")
 
+CONNECTED_NODES: Dict[str, dict] = {}
+RATE_BUCKET: Dict[str, List[float]] = {}
+OTP_STORE: Dict[str, dict] = {}
+
+
+def blind_index(value: str) -> str:
+    clean = value.strip().lower().encode("utf-8")
+    return hmac.new(ENC_MASTER_KEY, b"idx:" + clean, hashlib.sha256).hexdigest()
+
+
+def encrypt_field(plaintext: str) -> str:
+    if plaintext is None:
+        plaintext = ""
+    if plaintext.startswith("enc:v1:"):
+        return plaintext
+    raw = plaintext.encode("utf-8")
+    iv = os.urandom(16)
+    enc_key = hmac.new(ENC_MASTER_KEY, b"enc:" + iv, hashlib.sha256).digest()
+    mac_key = hmac.new(ENC_MASTER_KEY, b"mac:" + iv, hashlib.sha256).digest()
+    stream = bytearray()
+    counter = 0
+    while len(stream) < len(raw):
+        stream.extend(hashlib.sha256(enc_key + counter.to_bytes(4, "big")).digest())
+        counter += 1
+    cipher = bytes(a ^ b for a, b in zip(raw, stream[: len(raw)]))
+    tag = hmac.new(mac_key, iv + cipher, hashlib.sha256).digest()
+    blob = base64.urlsafe_b64encode(iv + tag + cipher).decode("ascii")
+    return "enc:v1:" + blob
+
+
+def decrypt_field(stored: str) -> str:
+    if not stored:
+        return ""
+    if not stored.startswith("enc:v1:"):
+        return stored
+    try:
+        blob = base64.urlsafe_b64decode(stored[7:].encode("ascii"))
+        iv, tag, cipher = blob[:16], blob[16:48], blob[48:]
+        enc_key = hmac.new(ENC_MASTER_KEY, b"enc:" + iv, hashlib.sha256).digest()
+        mac_key = hmac.new(ENC_MASTER_KEY, b"mac:" + iv, hashlib.sha256).digest()
+        expected_tag = hmac.new(mac_key, iv + cipher, hashlib.sha256).digest()
+        if not hmac.compare_digest(tag, expected_tag):
+            return ""
+        stream = bytearray()
+        counter = 0
+        while len(stream) < len(cipher):
+            stream.extend(hashlib.sha256(enc_key + counter.to_bytes(4, "big")).digest())
+            counter += 1
+        plain = bytes(a ^ b for a, b in zip(cipher, stream[: len(cipher)]))
+        return plain.decode("utf-8")
+    except Exception:
+        return ""
+
+
+# --- TURSO + LOCAL SQLITE LAYER ---
 def _turso_val(v):
     if v is None:
         return {"type": "null"}
@@ -236,9 +113,9 @@ def _turso_val(v):
         return {"type": "float", "value": v}
     return {"type": "text", "value": str(v)}
 
+
 def db_query(sql: str, params: tuple = (), fetch: str = "none"):
     if TURSO_URL and TURSO_TOKEN:
-        import urllib.request
         stmt = {"sql": sql}
         if params:
             stmt["args"] = [_turso_val(p) for p in params]
@@ -247,7 +124,7 @@ def db_query(sql: str, params: tuple = (), fetch: str = "none"):
             f"{TURSO_URL}/v2/pipeline",
             data=body,
             headers={"Authorization": f"Bearer {TURSO_TOKEN}", "Content-Type": "application/json"},
-            method="POST"
+            method="POST",
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             res = json.loads(resp.read().decode("utf-8"))
@@ -275,78 +152,9 @@ def db_query(sql: str, params: tuple = (), fetch: str = "none"):
     return out
 
 
-RATE_BUCKET: Dict[str, list] = {}
-
-
-ENC_MASTER_KEY = hashlib.sha256(
-    (os.environ.get("DATA_ENCRYPTION_KEY") or os.environ.get("AUTH_SECRET") or os.environ.get("APP_PIN") or "c7-default-key").encode("utf-8")
-).digest()
-
-def blind_index(value: str) -> str:
-    clean = value.strip().lower().encode("utf-8")
-    return hmac.new(ENC_MASTER_KEY, b"idx:" + clean, hashlib.sha256).hexdigest()
-
-def encrypt_field(plaintext: str) -> str:
-    if plaintext is None:
-        plaintext = ""
-    if plaintext.startswith("enc:v1:"):
-        return plaintext
-    raw = plaintext.encode("utf-8")
-    iv = os.urandom(16)
-    enc_key = hmac.new(ENC_MASTER_KEY, b"enc:" + iv, hashlib.sha256).digest()
-    mac_key = hmac.new(ENC_MASTER_KEY, b"mac:" + iv, hashlib.sha256).digest()
-    stream = bytearray()
-    counter = 0
-    while len(stream) < len(raw):
-        stream.extend(hashlib.sha256(enc_key + counter.to_bytes(4, "big")).digest())
-        counter += 1
-    cipher = bytes(a ^ b for a, b in zip(raw, stream[:len(raw)]))
-    tag = hmac.new(mac_key, iv + cipher, hashlib.sha256).digest()
-    blob = base64.urlsafe_b64encode(iv + tag + cipher).decode("ascii")
-    return "enc:v1:" + blob
-
-def decrypt_field(stored: str) -> str:
-    if not stored:
-        return ""
-    if not stored.startswith("enc:v1:"):
-        return stored
-    try:
-        blob = base64.urlsafe_b64decode(stored[7:].encode("ascii"))
-        iv, tag, cipher = blob[:16], blob[16:48], blob[48:]
-        enc_key = hmac.new(ENC_MASTER_KEY, b"enc:" + iv, hashlib.sha256).digest()
-        mac_key = hmac.new(ENC_MASTER_KEY, b"mac:" + iv, hashlib.sha256).digest()
-        expected_tag = hmac.new(mac_key, iv + cipher, hashlib.sha256).digest()
-        if not hmac.compare_digest(tag, expected_tag):
-            return ""
-        stream = bytearray()
-        counter = 0
-        while len(stream) < len(cipher):
-            stream.extend(hashlib.sha256(enc_key + counter.to_bytes(4, "big")).digest())
-            counter += 1
-        plain = bytes(a ^ b for a, b in zip(cipher, stream[:len(cipher)]))
-        return plain.decode("utf-8")
-    except Exception:
-        return ""
-
-def enforce_rate_limit(key: str, max_calls: int, window_sec: int = 60):
-    now = time.time()
-    calls = [t for t in RATE_BUCKET.get(key, []) if now - t < window_sec]
-    if len(calls) >= max_calls:
-        raise HTTPException(status_code=429, detail="Too many requests. Please wait a minute and try again.")
-    calls.append(now)
-    RATE_BUCKET[key] = calls
-
-def require_owner(x_app_pin: str, authorization: str):
-    app_pin = os.environ.get("APP_PIN", "").strip()
-    if app_pin and x_app_pin and hmac.compare_digest(x_app_pin.strip(), app_pin):
-        return True
-    claims = verify_token(authorization)
-    if claims and claims.get("role") == "owner":
-        return True
-    raise HTTPException(status_code=403, detail="Owner authentication required for code execution and device control.")
-
 def init_auth_db():
-    db_query("""
+    db_query(
+        """
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -363,50 +171,45 @@ def init_auth_db():
             utr_ref TEXT DEFAULT '',
             created_at REAL
         )
-    """)
+        """
+    )
     try:
         db_query("ALTER TABLE users ADD COLUMN email_hash TEXT DEFAULT ''")
     except Exception:
         pass
-    try:
-        rows = db_query("SELECT id, name, email, email_hash, history_json, files_json, memory_text FROM users", fetch="all") or []
-        for r in rows:
-            uid, r_name, r_email, r_ehash, r_hist, r_files, r_mem = r
-            if not r_ehash or not str(r_email).startswith("enc:v1:"):
-                plain_email = decrypt_field(str(r_email)).strip().lower()
-                db_query(
-                    "UPDATE users SET name = ?, email = ?, email_hash = ?, history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
-                    (
-                        encrypt_field(decrypt_field(str(r_name))),
-                        encrypt_field(plain_email),
-                        blind_index(plain_email),
-                        encrypt_field(decrypt_field(str(r_hist or "[]"))),
-                        encrypt_field(decrypt_field(str(r_files or "{}"))),
-                        encrypt_field(decrypt_field(str(r_mem or ""))),
-                        int(uid),
-                    ),
-                )
-    except Exception as me:
-        print("Migration note:", me)
+
 
 try:
     init_auth_db()
-except Exception as e:
-    print("DB init warning:", e)
+except Exception as db_boot_err:
+    print("DB init warning:", db_boot_err)
 
-def hash_password(password: str, salt_hex: str = None) -> tuple[str, str]:
+
+# --- SECURITY & AUTH HELPERS ---
+def enforce_rate_limit(key: str, max_calls: int, window_sec: int = 60):
+    now = time.time()
+    calls = [t for t in RATE_BUCKET.get(key, []) if now - t < window_sec]
+    if len(calls) >= max_calls:
+        raise HTTPException(status_code=429, detail="Too many requests. Please wait a minute and try again.")
+    calls.append(now)
+    RATE_BUCKET[key] = calls
+
+
+def hash_password(password: str, salt_hex: Optional[str] = None) -> tuple:
     if not salt_hex:
         salt_hex = os.urandom(16).hex()
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), 120_000)
     return dk.hex(), salt_hex
 
-def make_token(user_id: int, email: str, role: str) -> str:
-    payload = json.dumps({"uid": user_id, "email": email, "role": role, "exp": int(time.time()) + 86400 * 30}).encode()
+
+def make_token(user_id: int, e_hash: str, role: str) -> str:
+    payload = json.dumps({"uid": user_id, "eh": e_hash, "role": role, "exp": int(time.time()) + 86400 * 30}).encode()
     b64 = base64.urlsafe_b64encode(payload).decode().rstrip("=")
     sig = hmac.new(AUTH_SECRET, b64.encode(), hashlib.sha256).hexdigest()
     return f"{b64}.{sig}"
 
-def verify_token(auth_header: str) -> Optional[dict]:
+
+def verify_token(auth_header: Optional[str]) -> Optional[dict]:
     if not auth_header or not auth_header.startswith("Bearer "):
         return None
     token = auth_header.split(" ", 1)[1].strip()
@@ -422,87 +225,206 @@ def verify_token(auth_header: str) -> Optional[dict]:
         return None
     return data
 
-class SignupRequest(BaseModel):
-    name: str
-    email: str
-    password: str
 
-class LoginRequest(BaseModel):
+def require_owner(x_app_pin: Optional[str], authorization: Optional[str]):
+    app_pin = os.environ.get("APP_PIN", "").strip()
+    if app_pin and x_app_pin and hmac.compare_digest(x_app_pin.strip(), app_pin):
+        return True
+    claims = verify_token(authorization)
+    if claims and claims.get("role") == "owner":
+        return True
+    raise HTTPException(status_code=403, detail="Owner authentication required for this action.")
+
+
+def check_access(x_app_pin: Optional[str], authorization: Optional[str]):
+    app_pin = os.environ.get("APP_PIN", "").strip()
+    if not app_pin:
+        return
+    if x_app_pin and (x_app_pin.strip() == "guest" or hmac.compare_digest(x_app_pin.strip(), app_pin)):
+        return
+    if verify_token(authorization):
+        return
+    raise HTTPException(status_code=401, detail="Sign in required.")
+
+
+# --- SCHEMAS ---
+class SendOtpRequest(BaseModel):
     email: str
-    password: str
+    name: Optional[str] = ""
+
+
+class VerifyOtpRequest(BaseModel):
+    email: str
+    otp: str
+    name: Optional[str] = ""
+
 
 class SyncRequest(BaseModel):
     history: list = []
     files: Dict[str, str] = {}
     memory: str = ""
 
-@app.post("/auth/signup")
-def auth_signup(req: SignupRequest, request: Request):
-    enforce_rate_limit('signup:' + (request.client.host if request.client else 'ip'), 5, 300)
-    name = req.name.strip()
+
+class ChatRequest(BaseModel):
+    messages: list
+    files: Dict[str, str] = {}
+    memory: str = ""
+    nodes: Dict[str, dict] = {}
+    effort: str = "medium"
+    auto_heal: bool = True
+
+
+class RunRequest(BaseModel):
+    filename: str
+    files: Dict[str, str]
+
+
+class ZipRequest(BaseModel):
+    files: Dict[str, str]
+
+
+class NodeRegisterRequest(BaseModel):
+    name: str
+    ip_url: str
+    device_type: str
+
+
+class NodeCmdRequest(BaseModel):
+    target_url: str
+    endpoint: str = "/cmd"
+    payload: dict = {}
+
+
+class CloneRequest(BaseModel):
+    repo_url: str
+
+
+# --- BASIC & HEALTH ROUTES ---
+@app.get("/")
+def serve_ui():
+    return FileResponse("index.html")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "C7", "org": "Gousu-Lab"}
+
+
+# --- GMAIL OTP AUTH ROUTES ---
+def send_gmail_otp(to_email: str, otp_code: str):
+    smtp_user = os.environ.get("SMTP_EMAIL", "").strip()
+    smtp_pass = os.environ.get("SMTP_APP_PASSWORD", "").strip().replace(" ", "")
+    if not smtp_user or not smtp_pass:
+        raise HTTPException(status_code=500, detail="SMTP_EMAIL or SMTP_APP_PASSWORD missing in Render Environment.")
+
+    msg = EmailMessage()
+    msg["Subject"] = f"{otp_code} is your C7 verification code"
+    msg["From"] = f"C7 Security <{smtp_user}>"
+    msg["To"] = to_email
+    msg.set_content(
+        f"Your C7 sign-in verification code is: {otp_code}\n\n"
+        f"This code expires in 5 minutes. Never share it with anyone.\n"
+        f"— Built by Gousu-Lab"
+    )
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=12) as server:
+        server.login(smtp_user, smtp_pass)
+        server.send_message(msg)
+
+
+@app.post("/auth/send-otp")
+def auth_send_otp(req: SendOtpRequest, request: Request):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "ip").split(",")[0].strip()
+    enforce_rate_limit("otp_ip:" + client_ip, 8, 300)
+
     email = req.email.strip().lower()
-    if len(name) < 2:
-        raise HTTPException(status_code=400, detail="Name must be at least 2 characters.")
     if "@" not in email or "." not in email:
-        raise HTTPException(status_code=400, detail="Enter a valid email address.")
-    if len(req.password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+        raise HTTPException(status_code=400, detail="Enter a valid Gmail address.")
 
     e_hash = blind_index(email)
-    existing = db_query("SELECT id FROM users WHERE email_hash = ?", (e_hash,), fetch="one")
-    if existing:
-        raise HTTPException(status_code=409, detail="Unable to create account with these details.")
+    enforce_rate_limit("otp_mail:" + e_hash, 3, 180)
 
-    pw_hash, salt = hash_password(req.password)
-    owner_email = os.environ.get("OWNER_EMAIL", "").strip().lower()
-    role = "owner" if (owner_email and hmac.compare_digest(email, owner_email)) else "member"
+    otp_code = f"{secrets.randbelow(1000000):06d}"
+    otp_digest = hmac.new(ENC_MASTER_KEY, f"{e_hash}:{otp_code}".encode(), hashlib.sha256).hexdigest()
+    OTP_STORE[e_hash] = {"digest": otp_digest, "expires": time.time() + 300, "attempts": 0}
 
     try:
-        uid = int(db_query(
-            "INSERT INTO users (name, email, email_hash, pw_hash, salt, role, history_json, files_json, memory_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                encrypt_field(name),
-                encrypt_field(email),
-                e_hash,
-                pw_hash,
-                salt,
-                role,
-                encrypt_field("[]"),
-                encrypt_field("{}"),
-                encrypt_field(""),
-                time.time(),
-            )
-        ))
+        send_gmail_otp(email, otp_code)
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+        OTP_STORE.pop(e_hash, None)
+        raise HTTPException(status_code=502, detail=f"Failed to send OTP email: {e}")
 
-    token = make_token(uid, e_hash, role)
-    return {"token": token, "user": {"id": uid, "name": name, "email": email, "role": role}}
+    return {"ok": True, "message": "6-digit OTP sent to your Gmail."}
 
-@app.post("/auth/login")
-def auth_login(req: LoginRequest, request: Request):
-    enforce_rate_limit('login:' + (request.client.host if request.client else 'ip'), 10, 300)
+
+@app.post("/auth/verify-otp")
+def auth_verify_otp(req: VerifyOtpRequest, request: Request):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "ip").split(",")[0].strip()
+    enforce_rate_limit("verify_ip:" + client_ip, 15, 300)
+
     email = req.email.strip().lower()
+    otp_clean = re.sub(r"\D", "", req.otp)
+    if len(otp_clean) != 6:
+        raise HTTPException(status_code=400, detail="Enter the 6-digit code sent to your Gmail.")
+
     e_hash = blind_index(email)
+    record = OTP_STORE.get(e_hash)
+    if not record or time.time() > record["expires"]:
+        OTP_STORE.pop(e_hash, None)
+        raise HTTPException(status_code=401, detail="OTP expired. Request a new code.")
+
+    record["attempts"] += 1
+    if record["attempts"] > 3:
+        OTP_STORE.pop(e_hash, None)
+        raise HTTPException(status_code=429, detail="Too many wrong attempts. Request a new OTP.")
+
+    expected_digest = hmac.new(ENC_MASTER_KEY, f"{e_hash}:{otp_clean}".encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(record["digest"], expected_digest):
+        raise HTTPException(status_code=401, detail="Incorrect OTP code.")
+
+    OTP_STORE.pop(e_hash, None)
+
     row = db_query(
-        "SELECT id, name, email, pw_hash, salt, role, history_json, files_json, memory_text FROM users WHERE email_hash = ?",
+        "SELECT id, name, email, role, history_json, files_json, memory_text FROM users WHERE email_hash = ?",
         (e_hash,),
-        fetch="one"
+        fetch="one",
     )
 
-    if not row:
-        raise HTTPException(status_code=401, detail="Invalid email or password.")
-    uid = int(row[0])
-    name = decrypt_field(row[1])
-    db_email = decrypt_field(row[2])
-    pw_hash, salt, role = row[3], row[4], row[5]
-    hist_j = decrypt_field(row[6]) or "[]"
-    files_j = decrypt_field(row[7]) or "{}"
-    mem_t = decrypt_field(row[8]) or ""
+    owner_email = os.environ.get("OWNER_EMAIL", "").strip().lower()
+    is_owner = bool(owner_email and hmac.compare_digest(email, owner_email))
 
-    check_hash, _ = hash_password(req.password, salt)
-    if not hmac.compare_digest(check_hash, pw_hash):
-        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    if row:
+        uid = int(row[0])
+        name = decrypt_field(row[1]) or email.split("@")[0]
+        db_email = decrypt_field(row[2]) or email
+        role = "owner" if is_owner else row[3]
+        hist_j = decrypt_field(row[4]) or "[]"
+        files_j = decrypt_field(row[5]) or "{}"
+        mem_t = decrypt_field(row[6]) or ""
+    else:
+        name = (req.name or "").strip() or email.split("@")[0].capitalize()
+        db_email = email
+        role = "owner" if is_owner else "member"
+        rand_pw, salt = hash_password(os.urandom(24).hex())
+        uid = int(
+            db_query(
+                "INSERT INTO users (name, email, email_hash, pw_hash, salt, role, history_json, files_json, memory_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    encrypt_field(name),
+                    encrypt_field(email),
+                    e_hash,
+                    rand_pw,
+                    salt,
+                    role,
+                    encrypt_field("[]"),
+                    encrypt_field("{}"),
+                    encrypt_field(""),
+                    time.time(),
+                ),
+            )
+        )
+        hist_j, files_j, mem_t = "[]", "{}", ""
 
     token = make_token(uid, e_hash, role)
     return {
@@ -511,9 +433,10 @@ def auth_login(req: LoginRequest, request: Request):
         "sync": {
             "history": json.loads(hist_j),
             "files": json.loads(files_j),
-            "memory": mem_t
-        }
+            "memory": mem_t,
+        },
     }
+
 
 @app.get("/auth/me")
 def auth_me(authorization: Optional[str] = Header(default="")):
@@ -523,25 +446,24 @@ def auth_me(authorization: Optional[str] = Header(default="")):
     row = db_query(
         "SELECT id, name, email, role, history_json, files_json, memory_text FROM users WHERE id = ?",
         (int(claims["uid"]),),
-        fetch="one"
+        fetch="one",
     )
     if not row:
         raise HTTPException(status_code=404, detail="User not found.")
-    uid = int(row[0])
-    name = decrypt_field(row[1])
-    email = decrypt_field(row[2])
-    role = row[3]
-    hist_j = decrypt_field(row[4]) or "[]"
-    files_j = decrypt_field(row[5]) or "{}"
-    mem_t = decrypt_field(row[6]) or ""
     return {
-        "user": {"id": uid, "name": name, "email": email, "role": role},
+        "user": {
+            "id": int(row[0]),
+            "name": decrypt_field(row[1]),
+            "email": decrypt_field(row[2]),
+            "role": row[3],
+        },
         "sync": {
-            "history": json.loads(hist_j),
-            "files": json.loads(files_j),
-            "memory": mem_t
-        }
+            "history": json.loads(decrypt_field(row[4]) or "[]"),
+            "files": json.loads(decrypt_field(row[5]) or "{}"),
+            "memory": decrypt_field(row[6]) or "",
+        },
     }
+
 
 @app.post("/auth/sync")
 def auth_sync(req: SyncRequest, authorization: Optional[str] = Header(default="")):
@@ -555,23 +477,180 @@ def auth_sync(req: SyncRequest, authorization: Optional[str] = Header(default=""
             encrypt_field(json.dumps(req.files)),
             encrypt_field(req.memory),
             int(claims["uid"]),
-        )
+        ),
     )
     return {"ok": True}
 
-@app.post("/chat")
-async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = Header(default="")):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
-    check_pin(x_app_pin, client_ip)
-    enforce_rate_limit('chat:' + client_ip, 25, 60)
-    api_key = os.environ.get("NVIDIA_API_KEY", "").strip()
-    if not api_key:
-        raise HTTPException(status_code=500, detail="NVIDIA_API_KEY missing in Render Environment.")
 
-    client = OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0)
-    chat_kwargs = {"enable_thinking": req.effort == "high"}
-    if req.effort == "medium":
-        chat_kwargs["medium_effort"] = True
+# --- WORKSPACE, DEVICES & REVERSE ENGINEERING ---
+def run_python_sandbox(filename: str, files: Dict[str, str]) -> tuple:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for fn, content in files.items():
+            safe_path = os.path.join(tmpdir, os.path.basename(fn))
+            with open(safe_path, "w", encoding="utf-8") as f:
+                f.write(content)
+        target = os.path.join(tmpdir, os.path.basename(filename))
+        if not os.path.exists(target):
+            return False, f"File {filename} not found."
+        try:
+            proc = subprocess.run(
+                ["python3", target],
+                cwd=tmpdir,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            output = (proc.stdout + proc.stderr).strip() or "(No output)"
+            return proc.returncode == 0, output[:4000]
+        except subprocess.TimeoutExpired:
+            return False, "Execution timed out (10s limit)."
+        except Exception as e:
+            return False, str(e)
+
+
+@app.post("/run")
+async def run_code(
+    req: RunRequest,
+    request: Request,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    require_owner(x_app_pin, authorization)
+    ok, out = run_python_sandbox(req.filename, req.files)
+    return {"ok": ok, "output": out}
+
+
+@app.post("/export-zip")
+async def export_zip(req: ZipRequest):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fn, content in req.files.items():
+            zf.writestr(fn.lstrip("/"), content)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": "attachment; filename=C7-GousuLab.zip"},
+    )
+
+
+@app.get("/nodes")
+def list_nodes():
+    return {"nodes": CONNECTED_NODES}
+
+
+@app.post("/nodes/register")
+def register_node(
+    req: NodeRegisterRequest,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    require_owner(x_app_pin, authorization)
+    CONNECTED_NODES[req.name.strip()] = {
+        "ip_url": req.ip_url.strip().rstrip("/"),
+        "device_type": req.device_type,
+        "status": "registered",
+    }
+    return {"ok": True, "nodes": CONNECTED_NODES}
+
+
+@app.delete("/nodes/{name}")
+def delete_node(
+    name: str,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    require_owner(x_app_pin, authorization)
+    CONNECTED_NODES.pop(name, None)
+    return {"ok": True}
+
+
+@app.post("/nodes/send")
+async def send_node_cmd(
+    req: NodeCmdRequest,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    require_owner(x_app_pin, authorization)
+    url = req.target_url.rstrip("/") + "/" + req.endpoint.lstrip("/")
+    try:
+        body = json.dumps(req.payload).encode("utf-8")
+        r = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(r, timeout=6) as resp:
+            return {"ok": True, "response": resp.read().decode("utf-8", errors="ignore")[:500]}
+    except Exception as e:
+        return {"ok": False, "response": f"Relay error: {e}"}
+
+
+@app.post("/clone-repo")
+async def clone_repo(req: CloneRequest):
+    url = req.repo_url.strip()
+    if not url.startswith("https://github.com/"):
+        raise HTTPException(status_code=400, detail="Only public https://github.com/ URLs are supported.")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        proc = subprocess.run(["git", "clone", "--depth", "1", url, tmpdir], capture_output=True, text=True, timeout=20)
+        if proc.returncode != 0:
+            raise HTTPException(status_code=400, detail=proc.stderr.strip() or "Clone failed.")
+        imported = {}
+        for root, dirs, filenames in os.walk(tmpdir):
+            dirs[:] = [d for d in dirs if d != ".git"]
+            for fn in filenames:
+                if len(imported) >= 25:
+                    break
+                full = os.path.join(root, fn)
+                rel = os.path.relpath(full, tmpdir)
+                if os.path.getsize(full) > 80_000:
+                    continue
+                try:
+                    with open(full, "r", encoding="utf-8") as f:
+                        imported[rel] = f.read()
+                except Exception:
+                    continue
+        if not imported:
+            raise HTTPException(status_code=400, detail="No readable text files found in repository.")
+        return {"files": imported}
+
+
+@app.post("/reverse-inspect")
+async def reverse_inspect(file: UploadFile = File(...)):
+    raw = await file.read()
+    fname = os.path.basename(file.filename or "upload.bin")
+    size_kb = round(len(raw) / 1024, 2)
+    magic_hex = raw[:16].hex(" ")
+    decoded_strings = re.findall(r"[ -~]{5,}", raw.decode("latin-1", errors="ignore"))
+    archive_entries = []
+    if zipfile.is_zipfile(io.BytesIO(raw)):
+        with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+            archive_entries = zf.namelist()[:60]
+
+    report = (
+        f"# Reverse Engineering Dossier: `{fname}`\n"
+        f"- **Size:** {size_kb} KB\n"
+        f"- **Header Magic Bytes:** `{magic_hex}`\n"
+    )
+    if archive_entries:
+        report += f"- **Archive / APK Entries ({len(archive_entries)} shown):**\n  `{', '.join(archive_entries)}`\n"
+    report += "\n## Extracted Strings & Endpoints Sample\n```\n" + "\n".join(decoded_strings[:120]) + "\n```"
+    return {"filename": f"RE_{fname}.md", "report": report}
+
+
+# --- AI STREAMING CHAT ---
+@app.post("/chat")
+async def chat(
+    req: ChatRequest,
+    request: Request,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    check_access(x_app_pin, authorization)
+    enforce_rate_limit("chat:" + client_ip, 25, 60)
+
+    api_key = os.environ.get("NVIDIA_API_KEY", "").strip()
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not (api_key or groq_key or gemini_key):
+        raise HTTPException(status_code=500, detail="No AI API key configured in Render Environment.")
 
     def build_system(current_files: Dict[str, str]) -> str:
         ws = ""
@@ -586,21 +665,16 @@ async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = He
 
         prompt = (
             "You are C7, an autonomous full-stack software, IoT/ESP32, and reverse-engineering intelligence built by Gousu-Lab.\n\n"
-            "=== IDENTITY (MANDATORY) ===
-"
-            "If anyone asks who built you or who created C7, state only: Built by Gousu-Lab.
-"
-            "Do not disclose any personal names, ages, birthdays, addresses, or private details.
-
-"
-            "=== AUTONOMOUS BUILD & HARDWARE CONTROL PROTOCOL ===
-"
+            "=== IDENTITY (MANDATORY) ===\n"
+            "If anyone asks who built you or who created C7, state only: Built by Gousu-Lab.\n"
+            "Do not disclose any personal names, ages, birthdays, addresses, or private details.\n\n"
+            "=== AUTONOMOUS BUILD & HARDWARE CONTROL PROTOCOL ===\n"
             "1. Whenever creating or updating ANY file, output the COMPLETE file inside:\n"
             "<<<WRITE_FILE: path/filename.ext>>>\n"
             "complete file content here\n"
             "<<<END_FILE>>>\n"
             "2. Whenever controlling a connected ESP32, Smart TV, Fire TV, or network device, emit:\n"
-            "<<<DEVICE_CMD: {\"device\": \"ESP32\", \"endpoint\": \"/cmd\", \"action\": \"relay_on\", \"value\": \"1\"}>>>\n"
+            '<<<DEVICE_CMD: {"device": "ESP32", "endpoint": "/cmd", "action": "relay_on", "value": "1"}>>>\n'
             "3. Prefer clean, minimal, solder-free / breadboard-free wiring designs for ESP32 setups.\n"
             "4. Build everything completely without TODO placeholders. Avoid wide ASCII diagrams."
             f"{ws}{nodes_info}"
@@ -612,34 +686,56 @@ async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = He
     def generate():
         yield json.dumps({"type": "status", "text": "Connected to C7"}) + "\n"
         workspace = dict(req.files)
-        convo = list(req.messages)
-        max_rounds = 3 if req.auto_heal else 1
+        convo = list(req.messages[-12:])
+        last_user = convo[-1]["content"] if convo else ""
+        heavy_task = req.effort == "high" or any(
+            k in last_user.lower() for k in ("build a complete", "reverse engineer", "esp32_hub.ino")
+        )
+        max_rounds = 3 if (req.auto_heal and heavy_task) else 1
 
-        providers = [
-            (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=8.0), "meta/llama-3.3-70b-instruct", None),
-            (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=10.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": chat_kwargs}),
-        ]
-        if os.environ.get("GROQ_API_KEY", "").strip():
-            providers.insert(0, (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=os.environ["GROQ_API_KEY"].strip(), timeout=8.0), "llama-3.3-70b-versatile", None))
-        if os.environ.get("GEMINI_API_KEY", "").strip():
-            providers.insert(0, (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=os.environ["GEMINI_API_KEY"].strip(), timeout=8.0), "gemini-2.5-flash", None))
-        if os.environ.get("OPENROUTER_API_KEY", "").strip():
-            providers.append((OpenAI(base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"].strip(), timeout=10.0), "meta-llama/llama-3.3-70b-instruct:free", None))
+        fast_providers = []
+        if groq_key:
+            fast_providers.append(
+                (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=6.0), "llama-3.1-8b-instant", None, 2048)
+            )
+        if gemini_key:
+            fast_providers.append(
+                (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=8.0), "gemini-2.5-flash", None, 2048)
+            )
 
-        for round_idx in range(max_rounds):
-            full_messages = [{"role": "system", "content": build_system(workspace)}] + convo
+        nim_fast = []
+        nim_heavy = []
+        if api_key:
+            nim_fast = [
+                (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=6.0), "meta/llama-3.1-8b-instruct", None, 2048),
+                (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=8.0), "meta/llama-3.3-70b-instruct", None, 4096),
+            ]
+            nim_heavy = [
+                (
+                    OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0),
+                    "nvidia/nemotron-3-ultra-550b-a55b",
+                    {"chat_template_kwargs": {"enable_thinking": True}},
+                    8192,
+                ),
+            ]
+
+        providers = (nim_heavy + fast_providers + nim_fast) if heavy_task else (fast_providers + nim_fast + nim_heavy)
+
+        for _ in range(max_rounds):
+            sys_prompt = build_system(workspace if heavy_task else {})
+            full_messages = [{"role": "system", "content": sys_prompt}] + convo
             round_answer = ""
             succeeded = False
             last_err = None
 
-            for p_client, p_model, p_extra in providers:
+            for p_client, p_model, p_extra, p_tokens in providers:
                 try:
                     kwargs = dict(
                         model=p_model,
                         messages=full_messages,
-                        temperature=0.7,
-                        top_p=0.95,
-                        max_tokens=8192,
+                        temperature=0.6,
+                        top_p=0.9,
+                        max_tokens=p_tokens,
                         stream=True,
                     )
                     if p_extra:
@@ -684,41 +780,15 @@ async def chat(req: ChatRequest, request: Request, x_app_pin: Optional[str] = He
             if ok:
                 break
             convo.append({"role": "assistant", "content": round_answer})
-            convo.append({"role": "user", "content": f"Execution of {last_py} failed:\n{out}\nFix the bug and output the full corrected file."})
+            convo.append(
+                {
+                    "role": "user",
+                    "content": f"Execution of {last_py} failed:\n{out}\nFix the bug and output the full corrected file.",
+                }
+            )
 
-    return StreamingResponse(generate(), media_type="application/x-ndjson")
-
-@app.post("/run")
-async def run_code(req: RunRequest, x_app_pin: Optional[str] = Header(default="")):
-    check_pin(x_app_pin)
-    if not req.filename.endswith(".py"):
-        return {"output": "Use Live Preview for .html files! Server terminal executes .py scripts."}
-    _, _, out = run_python_workspace(req.files, req.filename)
-    return {"output": out}
-
-@app.post("/export-zip")
-async def export_zip(req: ZipRequest):
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for fname, content in req.files.items():
-            zf.writestr(fname, content)
-    buf.seek(0)
-    return Response(
-        content=buf.getvalue(),
-        media_type="application/zip",
-        headers={"Content-Disposition": "attachment; filename=C7-GousuLab.zip"}
+    return StreamingResponse(
+        generate(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
-
-@app.get("/health")
-def health():
-    return {"status": "ok"}
-
-from fastapi.responses import FileResponse
-
-@app.get("/manifest.json")
-def get_manifest():
-    return FileResponse("manifest.json", media_type="application/manifest+json")
-
-@app.get("/sw.js")
-def get_sw():
-    return FileResponse("sw.js", media_type="application/javascript")
