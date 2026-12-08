@@ -6,14 +6,12 @@ import json
 import os
 import re
 import secrets
-import smtplib
 import sqlite3
 import subprocess
 import tempfile
 import time
 import urllib.request
 import zipfile
-from email.message import EmailMessage
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
@@ -229,7 +227,6 @@ def verify_token(auth_header: Optional[str]) -> Optional[dict]:
 
 
 def get_caller_tier(x_app_pin: Optional[str], authorization: Optional[str]) -> str:
-    """Returns 'owner', 'member', or 'guest'."""
     app_pin = os.environ.get("APP_PIN", "").strip()
     if app_pin and x_app_pin and hmac.compare_digest(x_app_pin.strip(), app_pin):
         return "owner"
@@ -724,7 +721,6 @@ async def chat(
         )
         max_rounds = 3 if (req.auto_heal and heavy_task and not has_image) else 1
 
-        # Build provider routing by tier & task
         if has_image:
             providers = []
             if gemini_key:
@@ -733,17 +729,16 @@ async def chat(
                 )
             if groq_key:
                 providers.append(
-                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=12.0), "meta-llama/llama-4-maverick-17b-128e-instruct", None, 4096)
+                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=15.0), "meta-llama/llama-4-scout-17b-16e-instruct", None, 4096)
                 )
             if api_key:
                 providers.append(
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-4-maverick-17b-128e-instruct", None, 4096)
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "nvidia/nemotron-nano-12b-v2-vl", None, 4096)
                 )
                 providers.append(
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-4-scout-17b-16e-instruct", None, 4096)
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.2-11b-vision-instruct", None, 4096)
                 )
         elif is_guest:
-            # Guest Lite: lightweight 8B models only, 1024 token cap
             providers = []
             if groq_key:
                 providers.append(
@@ -758,7 +753,6 @@ async def chat(
                     (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=8.0), "gemini-2.5-flash-lite", None, 1024)
                 )
         else:
-            # Signed-in Member & Owner: full power + Nemotron thinking
             fast_providers = []
             if groq_key:
                 fast_providers.append(
