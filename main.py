@@ -277,6 +277,57 @@ def db_query(sql: str, params: tuple = (), fetch: str = "none"):
 
 RATE_BUCKET: Dict[str, list] = {}
 
+
+ENC_MASTER_KEY = hashlib.sha256(
+    (os.environ.get("DATA_ENCRYPTION_KEY") or os.environ.get("AUTH_SECRET") or os.environ.get("APP_PIN") or "c7-default-key").encode("utf-8")
+).digest()
+
+def blind_index(value: str) -> str:
+    clean = value.strip().lower().encode("utf-8")
+    return hmac.new(ENC_MASTER_KEY, b"idx:" + clean, hashlib.sha256).hexdigest()
+
+def encrypt_field(plaintext: str) -> str:
+    if plaintext is None:
+        plaintext = ""
+    if plaintext.startswith("enc:v1:"):
+        return plaintext
+    raw = plaintext.encode("utf-8")
+    iv = os.urandom(16)
+    enc_key = hmac.new(ENC_MASTER_KEY, b"enc:" + iv, hashlib.sha256).digest()
+    mac_key = hmac.new(ENC_MASTER_KEY, b"mac:" + iv, hashlib.sha256).digest()
+    stream = bytearray()
+    counter = 0
+    while len(stream) < len(raw):
+        stream.extend(hashlib.sha256(enc_key + counter.to_bytes(4, "big")).digest())
+        counter += 1
+    cipher = bytes(a ^ b for a, b in zip(raw, stream[:len(raw)]))
+    tag = hmac.new(mac_key, iv + cipher, hashlib.sha256).digest()
+    blob = base64.urlsafe_b64encode(iv + tag + cipher).decode("ascii")
+    return "enc:v1:" + blob
+
+def decrypt_field(stored: str) -> str:
+    if not stored:
+        return ""
+    if not stored.startswith("enc:v1:"):
+        return stored
+    try:
+        blob = base64.urlsafe_b64decode(stored[7:].encode("ascii"))
+        iv, tag, cipher = blob[:16], blob[16:48], blob[48:]
+        enc_key = hmac.new(ENC_MASTER_KEY, b"enc:" + iv, hashlib.sha256).digest()
+        mac_key = hmac.new(ENC_MASTER_KEY, b"mac:" + iv, hashlib.sha256).digest()
+        expected_tag = hmac.new(mac_key, iv + cipher, hashlib.sha256).digest()
+        if not hmac.compare_digest(tag, expected_tag):
+            return ""
+        stream = bytearray()
+        counter = 0
+        while len(stream) < len(cipher):
+            stream.extend(hashlib.sha256(enc_key + counter.to_bytes(4, "big")).digest())
+            counter += 1
+        plain = bytes(a ^ b for a, b in zip(cipher, stream[:len(cipher)]))
+        return plain.decode("utf-8")
+    except Exception:
+        return ""
+
 def enforce_rate_limit(key: str, max_calls: int, window_sec: int = 60):
     now = time.time()
     calls = [t for t in RATE_BUCKET.get(key, []) if now - t < window_sec]
@@ -299,7 +350,8 @@ def init_auth_db():
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
-            email TEXT UNIQUE NOT NULL,
+            email TEXT NOT NULL,
+            email_hash TEXT DEFAULT '',
             pw_hash TEXT NOT NULL,
             salt TEXT NOT NULL,
             role TEXT DEFAULT 'member',
@@ -312,6 +364,30 @@ def init_auth_db():
             created_at REAL
         )
     """)
+    try:
+        db_query("ALTER TABLE users ADD COLUMN email_hash TEXT DEFAULT ''")
+    except Exception:
+        pass
+    try:
+        rows = db_query("SELECT id, name, email, email_hash, history_json, files_json, memory_text FROM users", fetch="all") or []
+        for r in rows:
+            uid, r_name, r_email, r_ehash, r_hist, r_files, r_mem = r
+            if not r_ehash or not str(r_email).startswith("enc:v1:"):
+                plain_email = decrypt_field(str(r_email)).strip().lower()
+                db_query(
+                    "UPDATE users SET name = ?, email = ?, email_hash = ?, history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
+                    (
+                        encrypt_field(decrypt_field(str(r_name))),
+                        encrypt_field(plain_email),
+                        blind_index(plain_email),
+                        encrypt_field(decrypt_field(str(r_hist or "[]"))),
+                        encrypt_field(decrypt_field(str(r_files or "{}"))),
+                        encrypt_field(decrypt_field(str(r_mem or ""))),
+                        int(uid),
+                    ),
+                )
+    except Exception as me:
+        print("Migration note:", me)
 
 try:
     init_auth_db()
@@ -372,50 +448,70 @@ def auth_signup(req: SignupRequest, request: Request):
     if len(req.password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
 
+    e_hash = blind_index(email)
+    existing = db_query("SELECT id FROM users WHERE email_hash = ?", (e_hash,), fetch="one")
+    if existing:
+        raise HTTPException(status_code=409, detail="Unable to create account with these details.")
+
     pw_hash, salt = hash_password(req.password)
     owner_email = os.environ.get("OWNER_EMAIL", "").strip().lower()
-    role = "owner" if (owner_email and email == owner_email) else "member"
+    role = "owner" if (owner_email and hmac.compare_digest(email, owner_email)) else "member"
 
     try:
         uid = int(db_query(
-            "INSERT INTO users (name, email, pw_hash, salt, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (name, email, pw_hash, salt, role, time.time())
+            "INSERT INTO users (name, email, email_hash, pw_hash, salt, role, history_json, files_json, memory_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                encrypt_field(name),
+                encrypt_field(email),
+                e_hash,
+                pw_hash,
+                salt,
+                role,
+                encrypt_field("[]"),
+                encrypt_field("{}"),
+                encrypt_field(""),
+                time.time(),
+            )
         ))
     except Exception as e:
-        if "UNIQUE" in str(e).upper():
-            raise HTTPException(status_code=409, detail="An account with this email already exists.")
         raise HTTPException(status_code=500, detail=f"Database error: {e}")
 
-    token = make_token(uid, email, role)
+    token = make_token(uid, e_hash, role)
     return {"token": token, "user": {"id": uid, "name": name, "email": email, "role": role}}
 
 @app.post("/auth/login")
 def auth_login(req: LoginRequest, request: Request):
     enforce_rate_limit('login:' + (request.client.host if request.client else 'ip'), 10, 300)
     email = req.email.strip().lower()
+    e_hash = blind_index(email)
     row = db_query(
-        "SELECT id, name, email, pw_hash, salt, role, history_json, files_json, memory_text FROM users WHERE email = ?",
-        (email,),
+        "SELECT id, name, email, pw_hash, salt, role, history_json, files_json, memory_text FROM users WHERE email_hash = ?",
+        (e_hash,),
         fetch="one"
     )
-    if row:
-        row = (int(row[0]), row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8])
 
     if not row:
         raise HTTPException(status_code=401, detail="Invalid email or password.")
-    uid, name, db_email, pw_hash, salt, role, hist_j, files_j, mem_t = row
+    uid = int(row[0])
+    name = decrypt_field(row[1])
+    db_email = decrypt_field(row[2])
+    pw_hash, salt, role = row[3], row[4], row[5]
+    hist_j = decrypt_field(row[6]) or "[]"
+    files_j = decrypt_field(row[7]) or "{}"
+    mem_t = decrypt_field(row[8]) or ""
+
     check_hash, _ = hash_password(req.password, salt)
     if not hmac.compare_digest(check_hash, pw_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
-    token = make_token(uid, db_email, role)
+    token = make_token(uid, e_hash, role)
     return {
         "token": token,
         "user": {"id": uid, "name": name, "email": db_email, "role": role},
         "sync": {
-            "history": json.loads(hist_j or "[]"),
-            "files": json.loads(files_j or "{}"),
-            "memory": mem_t or ""
+            "history": json.loads(hist_j),
+            "files": json.loads(files_j),
+            "memory": mem_t
         }
     }
 
@@ -429,17 +525,21 @@ def auth_me(authorization: Optional[str] = Header(default="")):
         (int(claims["uid"]),),
         fetch="one"
     )
-    if row:
-        row = (int(row[0]), row[1], row[2], row[3], row[4], row[5], row[6])
     if not row:
         raise HTTPException(status_code=404, detail="User not found.")
-    uid, name, email, role, hist_j, files_j, mem_t = row
+    uid = int(row[0])
+    name = decrypt_field(row[1])
+    email = decrypt_field(row[2])
+    role = row[3]
+    hist_j = decrypt_field(row[4]) or "[]"
+    files_j = decrypt_field(row[5]) or "{}"
+    mem_t = decrypt_field(row[6]) or ""
     return {
         "user": {"id": uid, "name": name, "email": email, "role": role},
         "sync": {
-            "history": json.loads(hist_j or "[]"),
-            "files": json.loads(files_j or "{}"),
-            "memory": mem_t or ""
+            "history": json.loads(hist_j),
+            "files": json.loads(files_j),
+            "memory": mem_t
         }
     }
 
@@ -450,7 +550,12 @@ def auth_sync(req: SyncRequest, authorization: Optional[str] = Header(default=""
         raise HTTPException(status_code=401, detail="Not logged in.")
     db_query(
         "UPDATE users SET history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
-        (json.dumps(req.history[-40:]), json.dumps(req.files), req.memory, int(claims["uid"]))
+        (
+            encrypt_field(json.dumps(req.history[-40:])),
+            encrypt_field(json.dumps(req.files)),
+            encrypt_field(req.memory),
+            int(claims["uid"]),
+        )
     )
     return {"ok": True}
 
