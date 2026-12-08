@@ -638,7 +638,7 @@ async def reverse_inspect(file: UploadFile = File(...)):
     return {"filename": f"RE_{fname}.md", "report": report}
 
 
-# --- AI STREAMING CHAT (TIERED: GUEST LITE vs FULL MEMBER/OWNER) ---
+# --- AI STREAMING CHAT (4-MODEL ALL-ROUNDER ENGINE) ---
 @app.post("/chat")
 async def chat(
     req: ChatRequest,
@@ -655,7 +655,7 @@ async def chat(
         if has_image:
             raise HTTPException(
                 status_code=403,
-                detail="Photo & Circuit Vision requires a free Gmail OTP sign-in. Tap 'Guest • Lite' at the top right to sign in.",
+                detail="Photo Vision requires a free Gmail OTP sign-in. Tap 'Guest • Lite' at the top right to sign in.",
             )
         enforce_rate_limit(
             "guest_chat:" + client_ip,
@@ -748,15 +748,15 @@ async def chat(
             providers = []
             if gemini_key:
                 providers.append(
-                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=18.0), "gemini-2.5-flash", None, 2048)
+                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=20.0), "gemini-2.5-flash", None, 2048)
                 )
             if groq_key:
                 providers.append(
-                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=18.0), "meta-llama/llama-4-scout-17b-16e-instruct", None, 2048)
+                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=20.0), "qwen/qwen3.8-27b", None, 2048)
                 )
             if api_key:
                 providers.append(
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "moonshotai/kimi-k3.1-pro", {"chat_template_kwargs": {"enable_thinking": False}}, 1536)
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=35.0), "moonshotai/kimi-k3.1-pro", {"chat_template_kwargs": {"enable_thinking": False}}, 1536)
                 )
         elif mode == "lite":
             providers = []
@@ -805,7 +805,7 @@ async def chat(
                         {
                             "role": "user",
                             "content": [
-                                {"type": "text", "text": m["content"] or "Inspect this image/circuit clearly."},
+                                {"type": "text", "text": m["content"] or "Look at this image and explain or help clearly."},
                                 {"type": "image_url", "image_url": {"url": req.image_b64}},
                             ],
                         }
@@ -855,8 +855,12 @@ async def chat(
                     seen_bases.add(b_url)
                     try:
                         live_ids = [
-                            m.id for m in p_client.models.list().data
-                            if not any(x in m.id.lower() for x in ("embed", "guard", "whisper", "tts", "audio", "moderation", "safeguard", "parse", "ocr"))
+                            m.id
+                            for m in p_client.models.list().data
+                            if not any(
+                                x in m.id.lower()
+                                for x in ("embed", "guard", "whisper", "tts", "audio", "moderation", "safeguard", "parse", "ocr")
+                            )
                         ]
                         for live_id in live_ids[:3]:
                             try:
