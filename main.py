@@ -733,7 +733,7 @@ async def chat(
                 )
             if api_key:
                 providers.append(
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "moonshotai/kimi-k3.1-pro", None, 4096)
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "moonshotai/kimi-k3.1-pro", {"chat_template_kwargs": {"enable_thinking": False}}, 1536)
                 )
         elif is_guest:
             providers = []
