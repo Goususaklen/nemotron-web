@@ -207,7 +207,7 @@
     <div class="input-dock">
       <div class="img-preview-bar" id="imgPreviewBar">
         <img id="imgPreviewThumb" src="" alt="Preview" />
-        <span>Photo attached for Circuit / Code Vision</span>
+        <span>Photo attached for C7 Vision</span>
         <button type="button" class="ws-btn" onclick="clearPendingImage()">✕</button>
       </div>
       <form id="form">
@@ -217,7 +217,7 @@
         <input id="input" type="text" placeholder="Ask C7" autocomplete="off" />
         <button id="btn" class="send-circle" type="submit">↑</button>
       </form>
-      <div class="disclaimer">C7 can make mistakes, so double-check code and circuits.</div>
+      <div class="disclaimer">C7 can make mistakes, so double-check important info.</div>
     </div>
   </div>
 
@@ -1038,21 +1038,21 @@
               <div class="hero-sub">How can I help you today?</div>
             </div>
             <div class="prompt-grid">
-              <div class="prompt-card" onclick="quickPrompt('Build a clean Python FastAPI backend with SQLite')">
-                <p>Build a Python FastAPI app</p>
-                <div class="prompt-icon">⌘</div>
+              <div class="prompt-card" onclick="quickPrompt('Explain a tough topic to me like a smart friend')">
+                <p>Learn or explain any topic simply</p>
+                <div class="prompt-icon">✦</div>
               </div>
-              <div class="prompt-card" onclick="quickPrompt('Write solder-free ESP32 code for DHT11 and relay control')">
-                <p>Write solder-free ESP32 code</p>
-                <div class="prompt-icon">◈</div>
+              <div class="prompt-card" onclick="quickPrompt('Help me think through a decision or plan my day')">
+                <p>Advice, ideas &amp; daily planning</p>
+                <div class="prompt-icon">💭</div>
               </div>
               <div class="prompt-card" onclick="document.getElementById('imgUp').click()">
-                <p>Scan circuit or code photo</p>
+                <p>Analyze any photo, notes, or diagram</p>
                 <div class="prompt-icon">📷</div>
               </div>
-              <div class="prompt-card" onclick="switchTab('code')">
-                <p>Open workspace code editor</p>
-                <div class="prompt-icon">↗</div>
+              <div class="prompt-card" onclick="quickPrompt('Write a story, caption, or creative message for me')">
+                <p>Creative writing &amp; brainstorming</p>
+                <div class="prompt-icon">✎</div>
               </div>
             </div>
           </div>`;
@@ -1099,7 +1099,7 @@
       let text = inputEl.value.trim();
       const imageToSend = pendingImageB64;
       if (!text && !imageToSend) return;
-      if (!text && imageToSend) text = "Inspect this circuit/image, identify components or errors, and explain clearly.";
+      if (!text && imageToSend) text = "Look at this image and explain or help with what is shown clearly.";
 
       document.getElementById("slashMenu").classList.remove("open");
       if (text.startsWith("/build ")) text = "Build a complete, production-ready project with all necessary files for: " + text.slice(7);

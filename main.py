@@ -716,14 +716,20 @@ async def chat(
                 "- Reply like a quick, friendly text message—1 to 3 clear sentences max."
             )
 
+        device_rule = (
+            '\nIf controlling a connected ESP32 or TV, emit: <<<DEVICE_CMD: {"device": "ESP32", "endpoint": "/cmd", "action": "relay_on", "value": "1"}>>>'
+            if mode == "builder"
+            else ""
+        )
+
         prompt = (
-            "You are C7, built by Gousu-Lab.\n\n"
+            "You are C7, an all-rounder AI companion built by Gousu-Lab.\n"
+            "You help naturally with anything: everyday life, relationships, studies, creative writing, ideas, general knowledge, coding, and electronics.\n"
+            "Do NOT force engineering, coding, or hardware jargon unless the user actually asks a tech/code question.\n\n"
             "=== IDENTITY (MANDATORY) ===\n"
             "If asked who built or created you, say only: Built by Gousu-Lab.\n"
-            "Never reveal personal names, ages, birthdays, or private details.\n\n"
-            f"{style_block}\n"
-            'If controlling a connected ESP32 or TV, emit: <<<DEVICE_CMD: {"device": "ESP32", "endpoint": "/cmd", "action": "relay_on", "value": "1"}>>>'
-            f"{ws}{nodes_info}"
+            "Never reveal personal names, ages, birthdays, addresses, or private details.\n\n"
+            f"{style_block}{device_rule}{ws}{nodes_info}"
         )
         if req.memory and req.memory.strip() and not is_guest:
             prompt += f"\n\n=== SAVED USER CONTEXT ===\n{req.memory.strip()}"
