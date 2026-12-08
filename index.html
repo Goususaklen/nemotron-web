@@ -9,9 +9,6 @@
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
   <style>
     :root {
       --bg: #131314;
@@ -21,216 +18,103 @@
       --text: #e3e3e3;
       --muted: #9aa0a6;
       --blue: #8ab4f8;
-      --gemini-grad: linear-gradient(74deg, #4285f4 0%, #9b72cb 35%, #d96570 70%, #9b72cb 100%);
+      --grad: linear-gradient(74deg, #4285f4 0%, #9b72cb 35%, #d96570 70%, #9b72cb 100%);
     }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: Roboto, -apple-system, BlinkMacSystemFont, sans-serif; }
+    body { background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Google Sans", Roboto, -apple-system, BlinkMacSystemFont, sans-serif; }
-    body {
-      background: var(--bg);
-      color: var(--text);
-      display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
-    }
-
-    /* GEMINI TOP BAR */
-    header {
-      height: 56px; padding: 0 14px;
-      display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;
-    }
+    header { height: 56px; padding: 0 14px; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
     .hdr-left { display: flex; align-items: center; gap: 10px; }
-    .icon-circle {
-      width: 40px; height: 40px; border-radius: 50%; border: none; background: transparent;
-      color: var(--text); display: flex; align-items: center; justify-content: center;
-      cursor: pointer; font-size: 20px; transition: background 0.15s;
-    }
-    .icon-circle:active, .icon-circle:hover { background: var(--surface); }
-
-    .model-pill {
-      display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px;
-      font-size: 18px; font-weight: 500; color: var(--text); cursor: pointer;
-    }
+    .icon-circle { width: 40px; height: 40px; border-radius: 50%; border: none; background: transparent; color: var(--text); font-size: 20px; cursor: pointer; }
+    .icon-circle:active { background: var(--surface); }
+    .model-pill { display: flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 500; cursor: pointer; }
     .model-pill span { font-size: 11px; color: var(--muted); background: var(--surface); padding: 2px 7px; border-radius: 6px; font-weight: 600; }
 
-    .account-btn {
-      display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px;
-      border-radius: 99px; border: 1px solid var(--border);
-      background: var(--surface); color: var(--text); font-size: 12.5px; font-weight: 500; cursor: pointer;
-    }
-    .avatar-dot {
-      width: 24px; height: 24px; border-radius: 50%; background: var(--gemini-grad);
-      color: #fff; font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center;
-    }
+    .account-btn { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12.5px; font-weight: 500; cursor: pointer; }
+    .avatar-dot { width: 24px; height: 24px; border-radius: 50%; background: var(--grad); color: #fff; font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center; }
 
-    /* SLIDE-OUT SIDEBAR DRAWER */
     .scrim { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; z-index: 40; }
     .scrim.open { display: block; }
-    .sidebar {
-      position: fixed; top: 0; bottom: 0; left: 0; width: 275px; max-width: 82vw;
-      background: #1a1b1c; border-right: 1px solid var(--border);
-      transform: translateX(-100%); transition: transform 0.22s ease;
-      display: flex; flex-direction: column; padding: 14px; gap: 8px; z-index: 50;
-    }
+    .sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: 275px; max-width: 82vw; background: #1a1b1c; border-right: 1px solid var(--border); transform: translateX(-100%); transition: transform 0.22s ease; display: flex; flex-direction: column; padding: 14px; gap: 8px; z-index: 50; }
     .sidebar.open { transform: translateX(0); }
-    .new-chat-btn {
-      display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px;
-      border-radius: 99px; border: none; background: var(--surface-hover); color: var(--text);
-      font-size: 14px; font-weight: 500; cursor: pointer; margin-bottom: 6px;
-    }
-    .nav-item {
-      display: flex; align-items: center; justify-content: space-between; width: 100%;
-      padding: 11px 14px; border-radius: 99px; border: none; background: transparent;
-      color: var(--text); font-size: 14px; cursor: pointer; text-align: left;
-    }
+    .new-chat-btn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; border-radius: 99px; border: none; background: var(--surface-hover); color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer; margin-bottom: 6px; }
+    .nav-item { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 11px 14px; border-radius: 99px; border: none; background: transparent; color: var(--text); font-size: 14px; cursor: pointer; text-align: left; }
     .nav-item.active, .nav-item:hover { background: var(--surface-hover); }
     .nav-badge { font-size: 11px; color: var(--muted); background: var(--bg); padding: 2px 8px; border-radius: 99px; }
-    .side-footer { margin-top: auto; font-size: 11px; color: var(--muted); padding: 8px 6px; line-height: 1.4; }
+    .side-footer { margin-top: auto; font-size: 11px; color: var(--muted); padding: 8px 6px; }
 
-    /* VIEWS */
     .view { display: none; flex: 1; flex-direction: column; overflow: hidden; position: relative; }
     .view.active { display: flex; }
 
-    /* GEMINI CHAT STREAM */
     #chat { flex: 1; overflow-y: auto; padding: 12px 16px 24px; display: flex; flex-direction: column; gap: 22px; }
-
-    /* WELCOME HERO */
     .hero { margin: auto 0; padding: 12px 4px; display: flex; flex-direction: column; gap: 24px; }
-    .hero-title {
-      font-size: 32px; font-weight: 500; line-height: 1.2; letter-spacing: -0.5px;
-      background: var(--gemini-grad); -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-    }
-    .hero-sub { font-size: 24px; font-weight: 400; color: #5f6368; margin-top: 4px; }
+    .hero-title { font-size: 32px; font-weight: 500; line-height: 1.2; background: var(--grad); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .hero-sub { font-size: 22px; color: #75797e; margin-top: 4px; }
     .prompt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .prompt-card {
-      background: var(--surface); border-radius: 16px; padding: 14px;
-      display: flex; flex-direction: column; justify-content: space-between; gap: 16px;
-      cursor: pointer; border: 1px solid transparent; transition: background 0.15s;
-    }
+    .prompt-card { background: var(--surface); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; cursor: pointer; }
     .prompt-card:active { background: var(--surface-hover); }
     .prompt-card p { font-size: 13.5px; color: var(--text); line-height: 1.35; }
-    .prompt-icon {
-      width: 32px; height: 32px; border-radius: 50%; background: var(--bg);
-      display: flex; align-items: center; justify-content: center; align-self: flex-end; font-size: 15px;
-    }
+    .prompt-icon { width: 32px; height: 32px; border-radius: 50%; background: var(--bg); display: flex; align-items: center; justify-content: center; align-self: flex-end; font-size: 15px; }
 
-    /* USER & AI TURNS */
-    .user {
-      align-self: flex-end; max-width: 82%; background: var(--surface-hover); color: var(--text);
-      padding: 12px 16px; border-radius: 22px 22px 6px 22px; font-size: 15px; line-height: 1.5; white-space: pre-wrap;
-    }
+    .user { align-self: flex-end; max-width: 82%; background: var(--surface-hover); color: var(--text); padding: 12px 16px; border-radius: 22px 22px 6px 22px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
     .bot-row { display: flex; align-items: flex-start; gap: 12px; width: 100%; }
-    .sparkle {
-      width: 24px; height: 24px; flex-shrink: 0; margin-top: 2px;
-      display: flex; align-items: center; justify-content: center;
-    }
+    .sparkle { width: 24px; height: 24px; flex-shrink: 0; margin-top: 2px; display: flex; align-items: center; justify-content: center; }
     .sparkle.spinning svg { animation: spin 2s linear infinite; }
     @keyframes spin { 100% { transform: rotate(360deg); } }
-    .bot-body { flex: 1; min-width: 0; font-size: 15px; line-height: 1.65; color: var(--text); }
+    .bot-body { flex: 1; min-width: 0; font-size: 15px; line-height: 1.65; }
 
-    /* MARKDOWN, MATH & TABLES */
-    .md h1, .md h2, .md h3 { margin: 14px 0 6px; font-weight: 600; color: #fff; }
-    .md h1 { font-size: 18px; } .md h2 { font-size: 16px; } .md h3 { font-size: 15px; }
     .md p { margin-bottom: 12px; } .md p:last-child { margin-bottom: 0; }
     .md ul, .md ol { margin: 6px 0 12px 20px; }
-    .md li { margin-bottom: 6px; }
-    .md code { background: var(--surface); padding: 2px 6px; border-radius: 6px; font-family: "Roboto Mono", monospace; font-size: 13px; color: var(--blue); }
-    .table-wrap { overflow-x: auto; margin: 12px 0; border-radius: 12px; border: 1px solid var(--border); }
-    .md table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 340px; }
-    .md th, .md td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; }
-    .md tr:last-child td { border-bottom: none; }
-    .md th { background: var(--surface); color: var(--text); font-weight: 600; }
-    .code-wrap { position: relative; margin: 12px 0; border-radius: 14px; overflow: hidden; background: #1e1f20; }
-    .code-header { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; background: #282a2c; font-size: 12px; color: var(--muted); }
-    .code-wrap pre { overflow-x: auto; padding: 14px; background: #1e1f20; color: #e3e3e3; font-size: 13px; line-height: 1.5; }
+    .md code { background: var(--surface); padding: 2px 6px; border-radius: 6px; font-family: monospace; font-size: 13px; color: var(--blue); }
+    .code-wrap { margin: 12px 0; border-radius: 14px; overflow: hidden; background: #1e1f20; }
+    .code-header { display: flex; justify-content: space-between; padding: 8px 14px; background: #282a2c; font-size: 12px; color: var(--muted); }
+    .code-wrap pre { overflow-x: auto; padding: 14px; font-size: 13px; line-height: 1.5; }
     .copy-code { background: transparent; color: var(--text); border: none; font-size: 12px; cursor: pointer; }
 
-    .file-card {
-      display: flex; justify-content: space-between; align-items: center; gap: 10px;
-      background: var(--surface); border-radius: 14px; padding: 11px 14px; margin: 10px 0; font-size: 13.5px;
-    }
+    .file-card { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--surface); border-radius: 14px; padding: 11px 14px; margin: 10px 0; font-size: 13.5px; }
     .file-card button { background: var(--blue); color: #131314; border: none; padding: 6px 14px; border-radius: 99px; font-weight: 600; font-size: 12px; cursor: pointer; }
     .exec-card { background: var(--surface); border-left: 3px solid var(--blue); border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-family: monospace; font-size: 12px; }
     .exec-card.fail { border-left-color: #f28b82; }
     .exec-out { margin-top: 6px; white-space: pre-wrap; max-height: 130px; overflow-y: auto; color: var(--muted); }
 
     details { background: var(--surface); border-radius: 12px; padding: 9px 14px; margin-bottom: 12px; font-size: 13px; }
-    summary { cursor: pointer; font-weight: 500; color: var(--muted); }
+    summary { cursor: pointer; color: var(--muted); }
     .think-text { margin-top: 8px; white-space: pre-wrap; max-height: 150px; overflow-y: auto; font-family: monospace; font-size: 12px; color: var(--muted); }
 
-    /* COMMAND POPUP */
-    .slash-menu {
-      display: none; position: absolute; bottom: 84px; left: 16px; right: 16px;
-      background: var(--surface-hover); border-radius: 16px; padding: 8px; gap: 6px; flex-wrap: wrap;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.5); z-index: 20;
-    }
+    .slash-menu { display: none; position: absolute; bottom: 84px; left: 16px; right: 16px; background: var(--surface-hover); border-radius: 16px; padding: 8px; gap: 6px; flex-wrap: wrap; z-index: 20; }
     .slash-menu.open { display: flex; }
-    .slash-chip {
-      background: var(--surface); border: none; color: var(--text);
-      font-size: 12.5px; padding: 7px 12px; border-radius: 99px; cursor: pointer;
-    }
+    .slash-chip { background: var(--surface); border: none; color: var(--text); font-size: 12.5px; padding: 7px 12px; border-radius: 99px; cursor: pointer; }
 
-    /* GEMINI PILL COMPOSER */
     .input-dock { padding: 8px 14px 12px; background: var(--bg); }
-    form#form {
-      display: flex; align-items: center; gap: 4px;
-      background: var(--surface); border-radius: 28px; padding: 6px 8px 6px 10px;
-    }
-    .pill-btn {
-      width: 36px; height: 36px; border-radius: 50%; border: none; background: transparent;
-      color: var(--text); display: flex; align-items: center; justify-content: center; font-size: 18px; cursor: pointer; flex-shrink: 0;
-    }
-    .pill-btn:active { background: var(--surface-hover); }
-    form#form input[type="text"] {
-      flex: 1; background: transparent; border: none; color: var(--text);
-      font-size: 16px; padding: 8px 6px; outline: none; min-width: 0;
-    }
-    form#form input::placeholder { color: var(--muted); }
-    .send-circle {
-      width: 38px; height: 38px; border-radius: 50%; border: none;
-      background: var(--surface-hover); color: var(--text);
-      display: flex; align-items: center; justify-content: center; font-size: 17px; cursor: pointer; flex-shrink: 0;
-    }
+    form#form { display: flex; align-items: center; gap: 4px; background: var(--surface); border-radius: 28px; padding: 6px 8px 6px 10px; }
+    .pill-btn { width: 36px; height: 36px; border-radius: 50%; border: none; background: transparent; color: var(--text); display: flex; align-items: center; justify-content: center; font-size: 18px; cursor: pointer; }
+    form#form input[type="text"] { flex: 1; background: transparent; border: none; color: var(--text); font-size: 16px; padding: 8px 6px; outline: none; min-width: 0; }
+    .send-circle { width: 38px; height: 38px; border-radius: 50%; border: none; background: var(--surface-hover); color: var(--text); font-size: 17px; cursor: pointer; flex-shrink: 0; }
     .send-circle.ready { background: #e3e3e3; color: #131314; }
     .send-circle.stop { background: #f28b82; color: #131314; }
     .disclaimer { text-align: center; font-size: 11px; color: var(--muted); margin-top: 8px; }
 
-    /* WORKSPACE & DEVICES */
     .ws-toolbar { display: flex; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); overflow-x: auto; }
     .ws-btn { background: var(--surface); border: none; color: var(--text); padding: 7px 13px; border-radius: 99px; font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap; }
     .file-pills { display: flex; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--border); overflow-x: auto; }
     .f-pill { padding: 5px 12px; border-radius: 99px; background: var(--surface); border: none; font-family: monospace; font-size: 12px; color: var(--muted); cursor: pointer; }
     .f-pill.active { background: #394457; color: var(--blue); font-weight: 600; }
-    #editor { flex: 1; width: 100%; background: #0e0e0f; color: #e3e3e3; border: none; padding: 14px; font-family: monospace; font-size: 13.5px; line-height: 1.5; resize: none; outline: none; }
+    #editor { flex: 1; width: 100%; background: #0e0e0f; color: #e3e3e3; border: none; padding: 14px; font-family: monospace; font-size: 13.5px; resize: none; outline: none; }
     #terminal { height: 130px; background: #18191a; border-top: 1px solid var(--border); padding: 10px 14px; font-family: monospace; font-size: 12px; color: #81c995; overflow-y: auto; white-space: pre-wrap; }
 
     .panel-box { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
     .card { background: var(--surface); border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-    .card input, .card select, .modal-box input {
-      width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border);
-      background: var(--bg); color: var(--text); font-size: 14px; outline: none;
-    }
-    .card input:focus, .modal-box input:focus { border-color: var(--blue); }
-    .primary-pill {
-      padding: 12px 16px; border-radius: 99px; border: none; background: var(--blue);
-      color: #131314; font-weight: 600; font-size: 14px; cursor: pointer;
-    }
+    .card input, .card select, .modal-box input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 14px; outline: none; }
+    .primary-pill { padding: 12px 16px; border-radius: 99px; border: none; background: var(--blue); color: #131314; font-weight: 600; font-size: 14px; cursor: pointer; }
 
-    /* AUTH & GENERAL MODALS */
-    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.78); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.78); display: none; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
     .modal-bg.open { display: flex; }
     .modal-box { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 24px; padding: 22px; width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 14px; }
     .modal-box textarea { width: 100%; height: 110px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px; font-size: 14px; outline: none; resize: none; }
 
     .auth-tabs { display: flex; background: var(--bg); padding: 4px; border-radius: 99px; border: 1px solid var(--border); }
-    .auth-tab {
-      flex: 1; padding: 8px; border-radius: 99px; border: none; background: transparent;
-      color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.15s;
-    }
+    .auth-tab { flex: 1; padding: 8px; border-radius: 99px; border: none; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
     .auth-tab.active { background: var(--surface-hover); color: var(--text); }
-    .pw-wrap { position: relative; display: flex; align-items: center; }
-    .pw-wrap input { padding-right: 42px; }
-    .pw-eye {
-      position: absolute; right: 10px; background: transparent; border: none;
-      color: var(--muted); font-size: 16px; cursor: pointer; padding: 4px;
-    }
     .auth-err { font-size: 12.5px; color: #f28b82; min-height: 16px; }
     .divider-line { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; }
     .divider-line::before, .divider-line::after { content: ""; flex: 1; height: 1px; background: var(--border); }
@@ -238,46 +122,41 @@
 </head>
 <body>
 
-  <!-- GEMINI HEADER -->
   <header>
     <div class="hdr-left">
-      <button class="icon-circle" onclick="toggleSidebar()" aria-label="Menu">☰</button>
+      <button type="button" class="icon-circle" onclick="toggleSidebar()">☰</button>
       <div class="model-pill" onclick="switchTab('chat')">C7 <span>Gousu-Lab</span></div>
     </div>
-    <button class="account-btn" id="roleBadge" onclick="openAuthModal()">
+    <button type="button" class="account-btn" onclick="openAuthModal()">
       <span class="avatar-dot" id="avatarDot">✦</span>
       <span id="roleLabel">Sign in</span>
     </button>
   </header>
 
-  <!-- GEMINI SIDEBAR DRAWER -->
   <div class="scrim" id="scrim" onclick="toggleSidebar()"></div>
   <aside class="sidebar" id="sidebar">
-    <button class="new-chat-btn" onclick="newChat()">＋ &nbsp;New chat</button>
-    <button class="nav-item active" id="navChat" onclick="switchTab('chat')"><span>✦ &nbsp;C7 Assistant</span></button>
-    <button class="nav-item" id="navCode" onclick="switchTab('code')"><span>⌘ &nbsp;Workspace Files</span><span class="nav-badge" id="fCount">1</span></button>
-    <button class="nav-item" id="navNet" onclick="switchTab('net')"><span>◈ &nbsp;ESP32 &amp; Devices</span></button>
-    <button class="nav-item" onclick="openMem()"><span>◉ &nbsp;Saved Memory</span></button>
-    <button class="nav-item" onclick="undoCheckpoint()"><span>↺ &nbsp;Undo Last File</span></button>
-    <button class="nav-item" onclick="openAuthModal()"><span>👤 &nbsp;Account &amp; Sync</span></button>
+    <button type="button" class="new-chat-btn" onclick="newChat()">＋ &nbsp;New chat</button>
+    <button type="button" class="nav-item active" id="navChat" onclick="switchTab('chat')"><span>✦ &nbsp;C7 Assistant</span></button>
+    <button type="button" class="nav-item" id="navCode" onclick="switchTab('code')"><span>⌘ &nbsp;Workspace Files</span><span class="nav-badge" id="fCount">1</span></button>
+    <button type="button" class="nav-item" id="navNet" onclick="switchTab('net')"><span>◈ &nbsp;ESP32 &amp; Devices</span></button>
+    <button type="button" class="nav-item" onclick="openMem()"><span>◉ &nbsp;Saved Memory</span></button>
+    <button type="button" class="nav-item" onclick="undoCheckpoint()"><span>↺ &nbsp;Undo Last File</span></button>
+    <button type="button" class="nav-item" onclick="openAuthModal()"><span>👤 &nbsp;Account &amp; Sync</span></button>
     <div class="side-footer">C7 • Built by Gousu-Lab</div>
   </aside>
 
-  <!-- 1. GEMINI CHAT VIEW -->
   <div class="view active" id="viewChat">
     <div id="chat"></div>
-
     <div class="slash-menu" id="slashMenu">
       <button type="button" class="slash-chip" onclick="useCmd('/build ')">/build app</button>
       <button type="button" class="slash-chip" onclick="useCmd('/esp32 ')">/esp32 code</button>
       <button type="button" class="slash-chip" onclick="useCmd('/tv ')">/tv control</button>
       <button type="button" class="slash-chip" onclick="useCmd('/reverse ')">/reverse apk</button>
     </div>
-
     <div class="input-dock">
       <form id="form">
         <label class="pill-btn" title="Upload file">＋<input type="file" id="reUp" hidden onchange="inspectBinary(event)" /></label>
-        <button type="button" class="pill-btn" onclick="toggleSlash()" title="Quick tools">✦</button>
+        <button type="button" class="pill-btn" onclick="toggleSlash()">✦</button>
         <input id="input" type="text" placeholder="Ask C7" autocomplete="off" />
         <button id="btn" class="send-circle" type="submit">↑</button>
       </form>
@@ -285,117 +164,101 @@
     </div>
   </div>
 
-  <!-- 2. CODE WORKSPACE VIEW -->
   <div class="view" id="viewCode">
     <div class="ws-toolbar">
-      <button class="ws-btn" onclick="createNewFile()">+ New</button>
-      <button class="ws-btn" style="background:var(--blue); color:#131314;" onclick="runCurrentFile()">▶ Run</button>
-      <button class="ws-btn" onclick="undoCheckpoint()">↺ Undo</button>
-      <button class="ws-btn" onclick="downloadZip()">↓ Zip</button>
-      <button class="ws-btn" onclick="deleteCurrentFile()">Delete</button>
+      <button type="button" class="ws-btn" onclick="createNewFile()">+ New</button>
+      <button type="button" class="ws-btn" style="background:var(--blue); color:#131314;" onclick="runCurrentFile()">▶ Run</button>
+      <button type="button" class="ws-btn" onclick="undoCheckpoint()">↺ Undo</button>
+      <button type="button" class="ws-btn" onclick="downloadZip()">↓ Zip</button>
+      <button type="button" class="ws-btn" onclick="deleteCurrentFile()">Delete</button>
     </div>
     <div class="file-pills" id="filePills"></div>
     <textarea id="editor" spellcheck="false" oninput="saveEditorContent()"></textarea>
     <div id="terminal">$ C7 Console Ready.</div>
   </div>
 
-  <!-- 3. DEVICES & GITHUB HUB -->
   <div class="view" id="viewNet">
     <div class="panel-box">
       <div class="card">
         <div style="font-weight:600; font-size:15px;">ESP32 &amp; Smart TV Nodes</div>
         <select id="nodeType">
-          <option value="ESP32 Hub (IR + Relay Master)">ESP32 Hub (IR + Relay Master)</option>
-          <option value="Fire TV (ADB Bridge)">Fire TV (ADB Bridge)</option>
-          <option value="Smart TV (IR / IP)">Smart TV (IR / IP)</option>
-          <option value="Android / Termux Node">Android / Termux Node</option>
+          <option value="ESP32 Hub">ESP32 Hub (IR + Relay Master)</option>
+          <option value="Fire TV">Fire TV (ADB Bridge)</option>
+          <option value="Smart TV">Smart TV (IR / IP)</option>
         </select>
         <input type="text" id="nodeName" placeholder="Device Name (e.g. Room-ESP32)" />
-        <input type="text" id="nodeIp" placeholder="IP or Tunnel URL (e.g. 192.168.1.50)" />
-        <button class="primary-pill" onclick="addNode()">Connect Device</button>
+        <input type="text" id="nodeIp" placeholder="IP or Tunnel URL" />
+        <button type="button" class="primary-pill" onclick="addNode()">Connect Device</button>
         <div id="nodeList" style="display:flex; flex-direction:column; gap:8px;"></div>
-        <button class="ws-btn" style="text-align:center;" onclick="generateEsp32Hub()">Generate ESP32 Master Firmware</button>
+        <button type="button" class="ws-btn" style="text-align:center;" onclick="generateEsp32Hub()">Generate ESP32 Firmware</button>
       </div>
-
       <div class="card">
         <div style="font-weight:600; font-size:15px;">Import GitHub Repository</div>
         <input type="text" id="repoUrl" placeholder="https://github.com/user/repo" />
-        <button class="primary-pill" onclick="cloneRepo()">Clone into Workspace</button>
+        <button type="button" class="primary-pill" onclick="cloneRepo()">Clone into Workspace</button>
         <div id="cloneStatus" style="font-size:12px; font-family:monospace; color:var(--muted);"></div>
       </div>
     </div>
   </div>
 
-  <!-- MEMORY MODAL -->
   <div class="modal-bg" id="memModal">
     <div class="modal-box">
       <div style="font-weight:600; font-size:16px;">Saved Memory</div>
-      <textarea id="memInput" placeholder="Store ESP32 pinouts, coding preferences, or TV IPs..."></textarea>
+      <textarea id="memInput" placeholder="Store ESP32 pinouts or coding preferences..."></textarea>
       <div style="display:flex; justify-content:flex-end; gap:8px;">
-        <button class="ws-btn" onclick="document.getElementById('memModal').classList.remove('open')">Cancel</button>
-        <button class="primary-pill" onclick="saveMem()">Save</button>
+        <button type="button" class="ws-btn" onclick="document.getElementById('memModal').classList.remove('open')">Cancel</button>
+        <button type="button" class="primary-pill" onclick="saveMem()">Save</button>
       </div>
     </div>
   </div>
 
-  <!-- PREVIEW MODAL -->
   <div class="modal-bg" id="previewModal">
     <div class="modal-box" style="max-width:95vw; height:82dvh;">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong style="font-size:14px;">Live Preview</strong>
-        <button class="ws-btn" onclick="document.getElementById('previewModal').classList.remove('open')">Close</button>
+        <strong>Live Preview</strong>
+        <button type="button" class="ws-btn" onclick="document.getElementById('previewModal').classList.remove('open')">Close</button>
       </div>
       <iframe id="previewFrame" style="flex:1; width:100%; border:none; border-radius:12px; background:#fff;"></iframe>
     </div>
   </div>
 
-  <!-- SIGN UP & LOGIN MODAL -->
   <div class="modal-bg" id="authModal">
     <div class="modal-box">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <div style="display:flex; align-items:center; gap:8px;">
           <span class="avatar-dot">✦</span>
-          <strong style="font-size:17px;">C7 Account</strong>
+          <strong style="font-size:17px;">C7 Secure Sign In</strong>
         </div>
-        <button class="ws-btn" onclick="closeAuthModal()">✕</button>
+        <button type="button" class="ws-btn" onclick="closeAuthModal()">✕</button>
       </div>
 
-      <!-- LOGGED-IN PROFILE VIEW -->
       <div id="loggedInBox" style="display:none; flex-direction:column; gap:12px;">
         <div style="background:var(--bg); padding:14px; border-radius:14px; border:1px solid var(--border);">
           <div id="profName" style="font-weight:600; font-size:16px;"></div>
           <div id="profEmail" style="font-size:12.5px; color:var(--muted); margin-top:2px;"></div>
           <div id="profRole" style="font-size:11px; color:var(--blue); margin-top:6px; text-transform:uppercase; font-weight:700;"></div>
         </div>
-        <button class="primary-pill" onclick="syncAccountNow()">↻ Sync Chats &amp; Files Now</button>
-        <button class="ws-btn" style="text-align:center; color:#f28b82;" onclick="logoutUser()">Log out</button>
+        <button type="button" class="primary-pill" onclick="syncAccountNow(false)">↻ Sync Chats &amp; Files Now</button>
+        <button type="button" class="ws-btn" style="text-align:center; color:#f28b82;" onclick="logoutUser()">Log out</button>
       </div>
 
-      <!-- SIGN UP / LOG IN / PIN FORM -->
       <div id="authFormsBox" style="display:flex; flex-direction:column; gap:12px;">
         <div class="auth-tabs">
-          <button type="button" class="auth-tab active" id="tabLogin" onclick="setAuthMode('login')">Log in</button>
-          <button type="button" class="auth-tab" id="tabSignup" onclick="setAuthMode('signup')">Sign up</button>
+          <button type="button" class="auth-tab active" id="tabOtp" onclick="setAuthMode('otp')">Gmail OTP</button>
           <button type="button" class="auth-tab" id="tabPin" onclick="setAuthMode('pin')">Owner PIN</button>
         </div>
 
-        <div id="loginFields" style="display:flex; flex-direction:column; gap:10px;">
-          <input type="email" id="loginEmail" placeholder="Email address" autocomplete="email" />
-          <div class="pw-wrap">
-            <input type="password" id="loginPass" placeholder="Password" autocomplete="current-password" />
-            <button type="button" class="pw-eye" onclick="togglePw('loginPass')">👁</button>
-          </div>
-          <button type="button" class="primary-pill" id="loginSubmitBtn" onclick="submitLogin()">Log in</button>
+        <div id="otpStep1" style="display:flex; flex-direction:column; gap:10px;">
+          <input type="text" id="otpName" placeholder="Your name (for new accounts)" />
+          <input type="email" id="otpEmail" placeholder="Enter your Gmail address" />
+          <button type="button" class="primary-pill" id="sendOtpBtn" onclick="sendOtpCode()">Send 6-Digit OTP</button>
         </div>
 
-        <div id="signupFields" style="display:none; flex-direction:column; gap:10px;">
-          <input type="text" id="signupName" placeholder="Full name (e.g. Goususaklen)" autocomplete="name" />
-          <input type="email" id="signupEmail" placeholder="Email address" autocomplete="email" />
-          <div class="pw-wrap">
-            <input type="password" id="signupPass" placeholder="Create password (min 6 chars)" autocomplete="new-password" />
-            <button type="button" class="pw-eye" onclick="togglePw('signupPass')">👁</button>
-          </div>
-          <button type="button" class="primary-pill" id="signupSubmitBtn" onclick="submitSignup()">Create account</button>
+        <div id="otpStep2" style="display:none; flex-direction:column; gap:10px;">
+          <div id="otpSentHint" style="font-size:12.5px; color:var(--blue);"></div>
+          <input type="text" id="otpCodeInput" inputmode="numeric" maxlength="6" placeholder="000000" style="text-align:center; letter-spacing:6px; font-size:20px; font-weight:700;" />
+          <button type="button" class="primary-pill" id="verifyOtpBtn" onclick="verifyOtpCode()">Verify &amp; Sign In</button>
+          <button type="button" class="ws-btn" style="text-align:center;" onclick="resetOtpStep()">← Change Gmail / Resend</button>
         </div>
 
         <div id="pinFields" style="display:none; flex-direction:column; gap:10px;">
@@ -404,7 +267,6 @@
         </div>
 
         <div class="auth-err" id="authError"></div>
-
         <div class="divider-line">OR</div>
         <button type="button" class="ws-btn" style="text-align:center; padding:10px;" onclick="enterAsGuest()">Continue as Guest</button>
       </div>
@@ -412,11 +274,9 @@
   </div>
 
   <script>
-    const SPARKLE_SVG = `<svg width="22" height="22" viewBox="0 0 28 28" fill="none"><defs><linearGradient id="gGrad" x1="0" y1="0" x2="28" y2="28"><stop offset="0%" stop-color="#4285f4"/><stop offset="50%" stop-color="#9b72cb"/><stop offset="100%" stop-color="#d96570"/></linearGradient></defs><path d="M14 2C14 9.5 18.5 14 26 14C18.5 14 14 18.5 14 26C14 18.5 9.5 14 2 14C9.5 14 14 9.5 14 2Z" fill="url(#gGrad)"/></svg>`;
+    const SPARKLE_SVG = '<svg width="22" height="22" viewBox="0 0 28 28" fill="none"><path d="M14 2C14 9.5 18.5 14 26 14C18.5 14 14 18.5 14 26C14 18.5 9.5 14 2 14C9.5 14 14 9.5 14 2Z" fill="#8ab4f8"/></svg>';
 
-    let files = JSON.parse(localStorage.getItem("swl_files") || 'null') || {
-      "main.py": 'print("C7 Ready")\n'
-    };
+    let files = JSON.parse(localStorage.getItem("swl_files") || "null") || { "main.py": 'print("C7 Ready")\n' };
     let checkpoints = JSON.parse(localStorage.getItem("swl_cp") || "[]");
     let activeFile = Object.keys(files)[0];
     let history = JSON.parse(localStorage.getItem("swl_hist") || "[]");
@@ -430,6 +290,11 @@
     const terminal = document.getElementById("terminal");
     const inputEl = document.getElementById("input");
     const sendBtn = document.getElementById("btn");
+
+    function safeHtml(mdText) {
+      const parsed = (typeof marked !== "undefined") ? marked.parse(mdText || "") : (mdText || "");
+      return (typeof DOMPurify !== "undefined") ? DOMPurify.sanitize(parsed) : parsed;
+    }
 
     function toggleSidebar() {
       document.getElementById("sidebar").classList.toggle("open");
@@ -446,26 +311,27 @@
       else if (!inputEl.value.startsWith("/")) document.getElementById("slashMenu").classList.remove("open");
     });
 
-    function togglePw(id) {
-      const el = document.getElementById(id);
-      el.type = el.type === "password" ? "text" : "password";
-    }
-
     function setAuthMode(mode) {
       document.getElementById("authError").textContent = "";
-      ["login", "signup", "pin"].forEach(m => {
-        document.getElementById("tab" + m[0].toUpperCase() + m.slice(1)).classList.toggle("active", m === mode);
-        document.getElementById(m + "Fields").style.display = m === mode ? "flex" : "none";
-      });
+      document.getElementById("tabOtp").classList.toggle("active", mode === "otp");
+      document.getElementById("tabPin").classList.toggle("active", mode === "pin");
+      document.getElementById("otpStep1").style.display = mode === "otp" ? "flex" : "none";
+      document.getElementById("otpStep2").style.display = "none";
+      document.getElementById("pinFields").style.display = mode === "pin" ? "flex" : "none";
+    }
+
+    function resetOtpStep() {
+      document.getElementById("authError").textContent = "";
+      document.getElementById("otpStep1").style.display = "flex";
+      document.getElementById("otpStep2").style.display = "none";
     }
 
     function updateAccountUI() {
       const dot = document.getElementById("avatarDot");
       const lbl = document.getElementById("roleLabel");
       const pin = localStorage.getItem("swl_pin") || "";
-
       if (currentUser && authToken) {
-        const first = currentUser.name.split(" ")[0];
+        const first = (currentUser.name || "U").split(" ")[0];
         dot.textContent = first[0].toUpperCase();
         lbl.textContent = first;
       } else if (pin && pin !== "guest") {
@@ -481,17 +347,16 @@
       document.getElementById("sidebar").classList.remove("open");
       document.getElementById("scrim").classList.remove("open");
       document.getElementById("authError").textContent = "";
-
       if (currentUser && authToken) {
         document.getElementById("loggedInBox").style.display = "flex";
         document.getElementById("authFormsBox").style.display = "none";
         document.getElementById("profName").textContent = currentUser.name;
         document.getElementById("profEmail").textContent = currentUser.email;
-        document.getElementById("profRole").textContent = (currentUser.role || "member") + " account • cloud synced";
+        document.getElementById("profRole").textContent = (currentUser.role || "member") + " • encrypted cloud sync";
       } else {
         document.getElementById("loggedInBox").style.display = "none";
         document.getElementById("authFormsBox").style.display = "flex";
-        setAuthMode("login");
+        setAuthMode("otp");
       }
       document.getElementById("authModal").classList.add("open");
     }
@@ -500,66 +365,57 @@
       document.getElementById("authModal").classList.remove("open");
     }
 
-    async function submitSignup() {
-      const name = document.getElementById("signupName").value.trim();
-      const email = document.getElementById("signupEmail").value.trim();
-      const password = document.getElementById("signupPass").value;
+    async function sendOtpCode() {
+      const name = document.getElementById("otpName").value.trim();
+      const email = document.getElementById("otpEmail").value.trim();
       const errEl = document.getElementById("authError");
-      const btn = document.getElementById("signupSubmitBtn");
-
+      const btn = document.getElementById("sendOtpBtn");
       errEl.textContent = "";
-      btn.textContent = "Creating account...";
+      btn.textContent = "Sending OTP...";
       btn.disabled = true;
       try {
-        const res = await fetch("/auth/signup", {
+        const res = await fetch("/auth/send-otp", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, email, password })
+          body: JSON.stringify({ name, email })
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Sign up failed");
-
-        authToken = data.token;
-        currentUser = data.user;
-        localStorage.setItem("c7_token", authToken);
-        localStorage.setItem("c7_user", JSON.stringify(currentUser));
-        localStorage.setItem("swl_pin", "guest");
-        await syncAccountNow(true);
-        updateAccountUI();
-        closeAuthModal();
-        renderChat();
+        if (!res.ok) throw new Error(data.detail || "Failed to send OTP");
+        document.getElementById("otpStep1").style.display = "none";
+        document.getElementById("otpStep2").style.display = "flex";
+        document.getElementById("otpSentHint").textContent = "Code sent to " + email + " (valid for 5 min)";
+        document.getElementById("otpCodeInput").value = "";
+        document.getElementById("otpCodeInput").focus();
       } catch (e) {
         errEl.textContent = e.message;
       } finally {
-        btn.textContent = "Create account";
+        btn.textContent = "Send 6-Digit OTP";
         btn.disabled = false;
       }
     }
 
-    async function submitLogin() {
-      const email = document.getElementById("loginEmail").value.trim();
-      const password = document.getElementById("loginPass").value;
+    async function verifyOtpCode() {
+      const name = document.getElementById("otpName").value.trim();
+      const email = document.getElementById("otpEmail").value.trim();
+      const otp = document.getElementById("otpCodeInput").value.trim();
       const errEl = document.getElementById("authError");
-      const btn = document.getElementById("loginSubmitBtn");
-
+      const btn = document.getElementById("verifyOtpBtn");
       errEl.textContent = "";
-      btn.textContent = "Logging in...";
+      btn.textContent = "Verifying...";
       btn.disabled = true;
       try {
-        const res = await fetch("/auth/login", {
+        const res = await fetch("/auth/verify-otp", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, password })
+          body: JSON.stringify({ name, email, otp })
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Login failed");
-
+        if (!res.ok) throw new Error(data.detail || "OTP verification failed");
         authToken = data.token;
         currentUser = data.user;
         localStorage.setItem("c7_token", authToken);
         localStorage.setItem("c7_user", JSON.stringify(currentUser));
         localStorage.setItem("swl_pin", "guest");
-
         if (data.sync) {
           if (data.sync.history && data.sync.history.length) {
             history = data.sync.history;
@@ -570,9 +426,7 @@
             activeFile = Object.keys(files)[0];
             syncFiles();
           }
-          if (data.sync.memory) {
-            localStorage.setItem("swl_mem", data.sync.memory);
-          }
+          if (data.sync.memory) localStorage.setItem("swl_mem", data.sync.memory);
         }
         updateAccountUI();
         closeAuthModal();
@@ -580,7 +434,7 @@
       } catch (e) {
         errEl.textContent = e.message;
       } finally {
-        btn.textContent = "Log in";
+        btn.textContent = "Verify & Sign In";
         btn.disabled = false;
       }
     }
@@ -590,17 +444,10 @@
       try {
         await fetch("/auth/sync", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": "Bearer " + authToken
-          },
-          body: JSON.stringify({
-            history,
-            files,
-            memory: localStorage.getItem("swl_mem") || ""
-          })
+          headers: { "Content-Type": "application/json", "Authorization": "Bearer " + authToken },
+          body: JSON.stringify({ history, files, memory: localStorage.getItem("swl_mem") || "" })
         });
-        if (!silent) alert("Synced chats, files, and memory to your C7 account!");
+        if (!silent) alert("Synced to encrypted C7 cloud!");
       } catch (_) {}
     }
 
@@ -632,9 +479,7 @@
       updateAccountUI();
       if (authToken) {
         try {
-          const res = await fetch("/auth/me", {
-            headers: { "Authorization": "Bearer " + authToken }
-          });
+          const res = await fetch("/auth/me", { headers: { "Authorization": "Bearer " + authToken } });
           if (res.ok) {
             const data = await res.json();
             currentUser = data.user;
@@ -646,9 +491,7 @@
           }
         } catch (_) {}
       }
-      if (!localStorage.getItem("swl_pin") && !authToken) {
-        openAuthModal();
-      }
+      if (!localStorage.getItem("swl_pin") && !authToken) openAuthModal();
     }
 
     function switchTab(t) {
@@ -722,6 +565,7 @@
       if (!files[activeFile]) activeFile = keys[0] || "";
       keys.forEach(k => {
         const b = document.createElement("button");
+        b.type = "button";
         b.className = "f-pill" + (k === activeFile ? " active" : "");
         b.textContent = k;
         b.onclick = () => { activeFile = k; renderWorkspace(); };
@@ -763,21 +607,15 @@
         return;
       }
       terminal.textContent = "$ Running " + activeFile + "...";
-      const res = await fetch("/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
-        body: JSON.stringify({ filename: activeFile, files })
-      });
+      const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+      const res = await fetch("/run", { method: "POST", headers: hdrs, body: JSON.stringify({ filename: activeFile, files }) });
       const data = await res.json();
       terminal.textContent = "$ python3 " + activeFile + "\n" + (data.output || data.detail);
     }
 
     async function downloadZip() {
-      const res = await fetch("/export-zip", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files })
-      });
+      const res = await fetch("/export-zip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ files }) });
       const blob = await res.blob();
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -791,33 +629,35 @@
     }
 
     async function loadNodes() {
-      const res = await fetch("/nodes").then(r => r.json()).catch(() => ({nodes: {}}));
+      const res = await fetch("/nodes").then(r => r.json()).catch(() => ({ nodes: {} }));
       cachedNodes = res.nodes || {};
       const box = document.getElementById("nodeList");
       box.innerHTML = "";
       Object.entries(cachedNodes).forEach(([name, info]) => {
         const div = document.createElement("div");
         div.className = "file-card";
-        div.innerHTML = `<div><strong>${name}</strong> (${info.device_type})<br><span style="font-size:11.5px;color:var(--muted);">${info.ip_url}</span></div><button onclick="delNode('${name}')">Remove</button>`;
+        div.innerHTML = `<div><strong>${name}</strong> (${info.device_type})<br><span style="font-size:11.5px;color:var(--muted);">${info.ip_url}</span></div><button type="button" onclick="delNode('${name}')">Remove</button>`;
         box.appendChild(div);
       });
     }
+
     async function addNode() {
       const name = document.getElementById("nodeName").value.trim();
       const ip_url = document.getElementById("nodeIp").value.trim();
       const device_type = document.getElementById("nodeType").value;
       if (!name || !ip_url) return;
-      await fetch("/nodes/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
-        body: JSON.stringify({ name, ip_url, device_type })
-      });
+      const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+      await fetch("/nodes/register", { method: "POST", headers: hdrs, body: JSON.stringify({ name, ip_url, device_type }) });
       document.getElementById("nodeName").value = "";
       document.getElementById("nodeIp").value = "";
       loadNodes();
     }
+
     async function delNode(name) {
-      await fetch("/nodes/" + encodeURIComponent(name), { method: "DELETE" });
+      const hdrs = { "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+      await fetch("/nodes/" + encodeURIComponent(name), { method: "DELETE", headers: hdrs });
       loadNodes();
     }
 
@@ -825,21 +665,15 @@
       const entries = Object.entries(cachedNodes);
       if (!entries.length) { statusEl.textContent = "No device connected in Devices menu."; return; }
       const [name, info] = entries[0];
-      statusEl.textContent = `Sending to ${name}...`;
+      statusEl.textContent = "Sending to " + name + "...";
       try {
-        const direct = await fetch(info.ip_url + (cmdObj.endpoint || "/cmd"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(cmdObj)
-        });
-        statusEl.textContent = `Sent to ${name} (${direct.status})`;
+        const direct = await fetch(info.ip_url + (cmdObj.endpoint || "/cmd"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cmdObj) });
+        statusEl.textContent = "Sent to " + name + " (" + direct.status + ")";
       } catch (_) {
-        const relay = await fetch("/nodes/send", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
-          body: JSON.stringify({ target_url: info.ip_url, endpoint: cmdObj.endpoint || "/cmd", payload: cmdObj })
-        }).then(r => r.json());
-        statusEl.textContent = relay.response;
+        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+        const relay = await fetch("/nodes/send", { method: "POST", headers: hdrs, body: JSON.stringify({ target_url: info.ip_url, endpoint: cmdObj.endpoint || "/cmd", payload: cmdObj }) }).then(r => r.json());
+        statusEl.textContent = relay.response || relay.detail;
       }
     }
 
@@ -848,11 +682,7 @@
       const st = document.getElementById("cloneStatus");
       if (!url) return;
       st.textContent = "Cloning repository...";
-      const res = await fetch("/clone-repo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
-        body: JSON.stringify({ repo_url: url })
-      });
+      const res = await fetch("/clone-repo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repo_url: url }) });
       const data = await res.json();
       if (!res.ok) { st.textContent = data.detail || "Clone failed"; return; }
       saveCheckpoint();
@@ -860,7 +690,7 @@
       activeFile = Object.keys(data.files)[0];
       syncFiles();
       syncAccountNow(true);
-      st.textContent = `Imported ${Object.keys(data.files).length} files.`;
+      st.textContent = "Imported " + Object.keys(data.files).length + " files.";
     }
 
     async function inspectBinary(e) {
@@ -868,18 +698,14 @@
       if (!file) return;
       const fd = new FormData();
       fd.append("file", file);
-      const res = await fetch("/reverse-inspect", {
-        method: "POST",
-        headers: { "X-App-Pin": localStorage.getItem("swl_pin") || "guest" },
-        body: fd
-      });
+      const res = await fetch("/reverse-inspect", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) return alert(data.detail || "Inspection failed");
       saveCheckpoint();
       files[data.filename] = data.report;
       activeFile = data.filename;
       syncFiles();
-      inputEl.value = `Analyze ${data.filename} and rebuild clean source code.`;
+      inputEl.value = "Analyze " + data.filename + " and rebuild clean source code.";
       sendBtn.classList.add("ready");
     }
 
@@ -900,63 +726,41 @@
       while ((match = cmdRegex.exec(rawText)) !== null) {
         try { cmds.push(JSON.parse(match[1])); } catch (_) {}
       }
-
       if (written.length > 0) {
         if (commitToDisk) syncFiles();
-        displayMd = displayMd.replace(fileRegex, (_, fn) => `\n> **Created file:** \`${fn.trim()}\`\n`);
+        displayMd = displayMd.replace(fileRegex, (_, fn) => "\n> **Created file:** `" + fn.trim() + "`\n");
       }
       if (cmds.length > 0) displayMd = displayMd.replace(cmdRegex, "");
       return { displayMd, written, cmds };
     }
 
-    function renderMathIn(el) {
-      if (typeof renderMathInElement === "function") {
-        renderMathInElement(el, {
-          delimiters: [
-            { left: "$$", right: "$$", display: true },
-            { left: "$", right: "$", display: false }
-          ],
-          throwOnError: false
-        });
-      }
-    }
-
     function renderMarkdown(raw, commitToDisk = false) {
       const { displayMd, written, cmds } = applyAgentDirectives(raw || "", commitToDisk);
       const temp = document.createElement("div");
-      temp.innerHTML = DOMPurify.sanitize(marked.parse(displayMd);
-
-      temp.querySelectorAll("table").forEach(tbl => {
-        const w = document.createElement("div"); w.className = "table-wrap";
-        tbl.parentNode.insertBefore(w, tbl); w.appendChild(tbl);
-      });
+      temp.innerHTML = safeHtml(displayMd);
       temp.querySelectorAll("pre").forEach(pre => {
         const w = document.createElement("div"); w.className = "code-wrap";
         const hdr = document.createElement("div"); hdr.className = "code-header";
         const c = pre.querySelector("code");
         const lang = (c && c.className.match(/language-(\w+)/)) ? c.className.match(/language-(\w+)/)[1] : "code";
-        hdr.innerHTML = `<span>${lang}</span>`;
-        const b = document.createElement("button"); b.className = "copy-code"; b.textContent = "Copy";
+        hdr.innerHTML = "<span>" + lang + "</span>";
+        const b = document.createElement("button"); b.type = "button"; b.className = "copy-code"; b.textContent = "Copy";
         b.onclick = () => { navigator.clipboard.writeText(pre.innerText); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1200); };
         hdr.appendChild(b);
         pre.parentNode.insertBefore(w, pre); w.appendChild(hdr); w.appendChild(pre);
-        if (c) hljs.highlightElement(c);
+        if (c && typeof hljs !== "undefined") hljs.highlightElement(c);
       });
-
-      renderMathIn(temp);
-
       written.forEach(fn => {
         const card = document.createElement("div");
         card.className = "file-card";
-        card.innerHTML = `<span>${fn}</span><button>Open</button>`;
+        card.innerHTML = "<span>" + fn + "</span><button type='button'>Open</button>";
         card.querySelector("button").onclick = () => { activeFile = fn; switchTab("code"); };
         temp.appendChild(card);
       });
-
       cmds.forEach(cmd => {
         const card = document.createElement("div");
         card.className = "file-card";
-        card.innerHTML = `<div><strong>Device Action:</strong> <code>${cmd.action || "trigger"}</code><div class="cmd-st" style="font-size:11.5px;color:var(--muted);">Ready</div></div><button>Send</button>`;
+        card.innerHTML = "<div><strong>Device Action:</strong> <code>" + (cmd.action || "trigger") + "</code><div class='cmd-st' style='font-size:11.5px;color:var(--muted);'>Ready</div></div><button type='button'>Send</button>";
         const st = card.querySelector(".cmd-st");
         card.querySelector("button").onclick = () => triggerDeviceCmd(cmd, st);
         temp.appendChild(card);
@@ -967,7 +771,7 @@
     function appendExecCard(container, item) {
       const div = document.createElement("div");
       div.className = "exec-card" + (item.ok ? "" : " fail");
-      div.innerHTML = `<div><strong>${item.ok ? "Passed" : "Failed"}:</strong> <code>${item.file}</code></div><div class="exec-out"></div>`;
+      div.innerHTML = "<div><strong>" + (item.ok ? "Passed" : "Failed") + ":</strong> <code>" + item.file + "</code></div><div class='exec-out'></div>";
       div.querySelector(".exec-out").textContent = item.output;
       container.appendChild(div);
     }
@@ -1034,7 +838,6 @@
     document.getElementById("form").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (abortCtrl) { abortCtrl.abort(); abortCtrl = null; return; }
-
       let text = inputEl.value.trim();
       if (!text) return;
       document.getElementById("slashMenu").classList.remove("open");
@@ -1068,12 +871,8 @@
       const execLogs = [];
 
       try {
-        const hdrs = {
-          "Content-Type": "application/json",
-          "X-App-Pin": localStorage.getItem("swl_pin") || "guest"
-        };
+        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
         if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
-
         const res = await fetch("/chat", {
           method: "POST",
           signal: abortCtrl.signal,
@@ -1085,30 +884,24 @@
             nodes: cachedNodes
           })
         });
-
         clearTimeout(timeoutId);
-
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
           throw new Error(errData.detail || "HTTP " + res.status);
         }
-
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
-
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split("\n");
           buffer = lines.pop();
-
           for (const line of lines) {
             const clean = line.replace(/^data:\s*/, "").trim();
             if (!clean || clean === "[DONE]") continue;
             let data;
             try { data = JSON.parse(clean); } catch (_) { continue; }
-
             if (data.type === "thinking") {
               if (!detailsEl) {
                 botDiv.textContent = "";
@@ -1121,7 +914,6 @@
               }
               fullThink += data.text;
               thinkEl.textContent = fullThink;
-              thinkEl.scrollTop = thinkEl.scrollHeight;
             } else if (data.type === "error") {
               botDiv.style.color = "#f28b82";
               botDiv.textContent = "Backend Error: " + data.text;
@@ -1136,10 +928,10 @@
                 botDiv.appendChild(mdBox);
               }
               fullReply += (data.text || data.reply || data.content || "");
-              mdBox.innerHTML = DOMPurify.sanitize(marked.parse(
+              mdBox.innerHTML = safeHtml(
                 fullReply
                   .replace(/<<<WRITE_FILE:[^>]+>>>[\s\S]*?(<<<END_FILE>>>|$)/g, "\n*Writing file...*\n")
-                  .replace(/<<<DEVICE_CMD:[^>]+>>>/g, "\n*Preparing device action...*\n"))
+                  .replace(/<<<DEVICE_CMD:[^>]+>>>/g, "\n*Preparing device action...*\n")
               );
             }
             chatEl.scrollTop = chatEl.scrollHeight;
@@ -1153,14 +945,12 @@
           renderChat();
         } else if (!botDiv.textContent.startsWith("Backend Error:")) {
           botDiv.style.color = "#f28b82";
-          botDiv.textContent = "No response received from /chat. Check Render logs or API keys.";
+          botDiv.textContent = "No response received from /chat.";
         }
       } catch (err) {
         clearTimeout(timeoutId);
         botDiv.style.color = "#f28b82";
-        botDiv.textContent = (err === "timeout" || err.name === "AbortError")
-          ? "Request timed out (Render may still be waking up—tap send again)."
-          : "Error: " + err.message;
+        botDiv.textContent = (err === "timeout" || err.name === "AbortError") ? "Request timed out." : "Error: " + err.message;
         history.pop();
       } finally {
         sparkleEl.classList.remove("spinning");
@@ -1170,9 +960,9 @@
       }
     });
 
+    renderChat();
     checkAuth();
     loadNodes();
-    renderChat();
   </script>
 </body>
 </html>
