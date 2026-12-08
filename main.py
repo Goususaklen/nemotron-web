@@ -761,38 +761,40 @@ async def chat(
         elif mode == "lite":
             providers = []
             if groq_key:
-                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "llama-3.1-8b-instant", None, 700))
+                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "openai/gpt-oss-20b", None, 700))
+                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "groq/compound-mini", None, 700))
             if gemini_key:
                 providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=10.0), "gemini-2.5-flash-lite", None, 700))
             if api_key:
-                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "meta/llama-3.1-8b-instruct", None, 700))
+                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "nvidia/nemotron-3-nano-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 700))
+                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "nvidia/nemotron-3.5-lightning-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 700))
         elif mode == "think":
             providers = []
             if api_key:
                 providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=25.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 4096))
+            if groq_key:
+                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=15.0), "openai/gpt-oss-120b", None, 3000))
             if gemini_key:
                 providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 3000))
-            if groq_key:
-                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=12.0), "llama-3.3-70b-versatile", None, 3000))
         elif mode == "builder":
             providers = []
             if groq_key:
-                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=12.0), "llama-3.3-70b-versatile", None, 4096))
+                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=12.0), "openai/gpt-oss-120b", None, 4096))
             if api_key:
                 providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 6144))
                 providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.3-70b-instruct", None, 4096))
             if gemini_key:
                 providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 4096))
         else:
-            # Default: "vibe" (Human Peer Mode — punchy & natural)
             providers = []
             if groq_key:
-                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "llama-3.3-70b-versatile", None, 900))
+                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "openai/gpt-oss-120b", None, 900))
+                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "openai/gpt-oss-20b", None, 900))
             if gemini_key:
                 providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=12.0), "gemini-2.5-flash", None, 900))
             if api_key:
+                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=14.0), "nvidia/nemotron-3.5-lightning-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 900))
                 providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.3-70b-instruct", None, 900))
-                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=18.0), "moonshotai/kimi-k3.1-pro", {"chat_template_kwargs": {"enable_thinking": False}}, 900))
 
         for _ in range(max_rounds):
             sys_prompt = build_system(workspace if mode == "builder" else {})
@@ -843,6 +845,40 @@ async def chat(
                 except Exception as pe:
                     all_errs.append(f"{p_model}: {pe}")
                     continue
+
+            if not succeeded and not has_image and providers:
+                seen_bases = set()
+                for p_client, _, _, p_tokens in providers:
+                    b_url = str(p_client.base_url)
+                    if b_url in seen_bases:
+                        continue
+                    seen_bases.add(b_url)
+                    try:
+                        live_ids = [
+                            m.id for m in p_client.models.list().data
+                            if not any(x in m.id.lower() for x in ("embed", "guard", "whisper", "tts", "audio", "moderation", "safeguard", "parse", "ocr"))
+                        ]
+                        for live_id in live_ids[:3]:
+                            try:
+                                comp = p_client.chat.completions.create(
+                                    model=live_id,
+                                    messages=full_messages,
+                                    temperature=temp,
+                                    max_tokens=p_tokens,
+                                    stream=True,
+                                )
+                                for chunk in comp:
+                                    if chunk.choices and chunk.choices[0].delta.content is not None:
+                                        round_answer += chunk.choices[0].delta.content
+                                        yield json.dumps({"type": "answer", "text": chunk.choices[0].delta.content}) + "\n"
+                                succeeded = True
+                                break
+                            except Exception as le:
+                                all_errs.append(f"{live_id}: {le}")
+                        if succeeded:
+                            break
+                    except Exception:
+                        continue
 
             if not succeeded:
                 yield json.dumps({"type": "error", "text": " | ".join(all_errs) or "All providers failed."}) + "\n"
