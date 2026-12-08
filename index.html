@@ -124,6 +124,12 @@
     .send-circle.stop { background: #f28b82; color: #131314; }
     .disclaimer { text-align: center; font-size: 11px; color: var(--muted); margin-top: 8px; }
 
+    .diff-file { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-bottom: 10px; }
+    .diff-hdr { background: var(--bg); padding: 8px 12px; font-family: monospace; font-size: 12px; display: flex; justify-content: space-between; }
+    .diff-pre { padding: 10px 12px; font-family: monospace; font-size: 11.5px; overflow-x: auto; white-space: pre; line-height: 1.45; }
+    .d-add { color: #81c995; }
+    .d-del { color: #f28b82; }
+    .d-hunk { color: #8ab4f8; }
     .ws-toolbar { display: flex; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); overflow-x: auto; }
     .ws-btn { background: var(--surface); border: none; color: var(--text); padding: 7px 13px; border-radius: 99px; font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap; }
     .file-pills { display: flex; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--border); overflow-x: auto; }
@@ -223,15 +229,19 @@
 
   <div class="view" id="viewCode">
     <div class="ws-toolbar">
-      <button type="button" class="ws-btn" onclick="createNewFile()">+ New</button>
-      <button type="button" class="ws-btn" style="background:var(--blue); color:#131314;" onclick="runCurrentFile()">▶ Run</button>
-      <button type="button" class="ws-btn" onclick="undoCheckpoint()">↺ Undo</button>
-      <button type="button" class="ws-btn" onclick="downloadZip()">↓ Zip</button>
-      <button type="button" class="ws-btn" onclick="deleteCurrentFile()">Delete</button>
+      <button type="button" class="ws-btn" style="background:var(--blue); color:#131314;" onclick="runCurrentFile()">▶ Build &amp; Test</button>
+      <button type="button" class="ws-btn" onclick="createNewFile()">+ File</button>
+      <button type="button" class="ws-btn" onclick="addUnitTestFile()">+ Test</button>
+      <button type="button" class="ws-btn" onclick="addRequirementsFile()">+ Deps</button>
+      <button type="button" class="ws-btn" onclick="renameCurrentFile()">Rename</button>
+      <button type="button" class="ws-btn" onclick="openDiffModal()">± Diff / Rollback</button>
+      <button type="button" class="ws-btn" onclick="openGitSyncModal()">⇄ GitHub</button>
+      <button type="button" class="ws-btn" onclick="downloadZip()">↓ Export</button>
+      <button type="button" class="ws-btn" style="color:#f28b82;" onclick="deleteCurrentFile()">Delete</button>
     </div>
     <div class="file-pills" id="filePills"></div>
     <textarea id="editor" spellcheck="false" oninput="saveEditorContent()"></textarea>
-    <div id="terminal">$ C7 Console Ready.</div>
+    <div id="terminal">$ C7 Isolated Build &amp; Test Console Ready.</div>
   </div>
 
   <div class="view" id="viewNet">
@@ -266,6 +276,38 @@
         <button type="button" class="ws-btn" onclick="document.getElementById('memModal').classList.remove('open')">Cancel</button>
         <button type="button" class="primary-pill" onclick="saveMem()">Save</button>
       </div>
+    </div>
+  </div>
+
+  <div class="modal-bg" id="diffModal">
+    <div class="modal-box" style="max-width:94vw; max-height:84dvh;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong id="diffSummaryTitle">Git Diff &amp; Rollback</strong>
+        <button type="button" class="ws-btn" onclick="document.getElementById('diffModal').classList.remove('open')">Close</button>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <select id="snapshotSelect" onchange="renderSelectedDiff()" style="flex:1; padding:9px 12px; border-radius:10px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:12.5px;"></select>
+        <button type="button" class="primary-pill" style="padding:9px 14px; font-size:12.5px;" onclick="rollbackToSelected()">↺ Rollback</button>
+      </div>
+      <div id="diffContainer" style="flex:1; overflow-y:auto; max-height:56dvh;"></div>
+    </div>
+  </div>
+
+  <div class="modal-bg" id="gitSyncModal">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong>GitHub Repository Sync</strong>
+        <button type="button" class="ws-btn" onclick="document.getElementById('gitSyncModal').classList.remove('open')">✕</button>
+      </div>
+      <input type="text" id="ghRepoInput" placeholder="owner/repo or https://github.com/owner/repo" />
+      <input type="text" id="ghBranchInput" value="main" placeholder="Branch (e.g. main)" />
+      <input type="password" id="ghTokenInput" placeholder="GitHub Token (ghp_... for private pull &amp; push)" />
+      <input type="text" id="ghCommitMsg" placeholder="Commit message (for Push)" />
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="ws-btn" style="flex:1; text-align:center; padding:11px;" onclick="pullFromGitHub()">↓ Pull Repo</button>
+        <button type="button" class="primary-pill" style="flex:1;" onclick="pushToGitHub()">↑ Push Commit</button>
+      </div>
+      <div id="ghSyncStatus" style="font-size:12px; font-family:monospace; color:var(--muted); white-space:pre-wrap;"></div>
     </div>
   </div>
 
@@ -767,19 +809,183 @@
       document.getElementById("form").dispatchEvent(new Event("submit"));
     }
 
-    function saveCheckpoint() {
-      checkpoints.push(JSON.stringify(files));
-      if (checkpoints.length > 10) checkpoints.shift();
+    function saveCheckpoint(label = "Manual edit") {
+      checkpoints.push({
+        ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+        label,
+        snapshot: JSON.stringify(files)
+      });
+      if (checkpoints.length > 15) checkpoints.shift();
       localStorage.setItem("swl_cp", JSON.stringify(checkpoints));
     }
 
-    function undoCheckpoint() {
-      if (!checkpoints.length) return alert("No earlier checkpoint saved.");
-      files = JSON.parse(checkpoints.pop());
-      localStorage.setItem("swl_cp", JSON.stringify(checkpoints));
+    function normalizeCheckpoint(item) {
+      if (typeof item === "string") return { ts: "Saved", label: "Checkpoint", files: JSON.parse(item) };
+      return { ts: item.ts || "Saved", label: item.label || "Snapshot", files: JSON.parse(item.snapshot) };
+    }
+
+    function addRequirementsFile() {
+      if (!files["requirements.txt"]) {
+        saveCheckpoint("Added requirements.txt");
+        files["requirements.txt"] = "# Add Python packages below (one per line)\n";
+      }
+      activeFile = "requirements.txt";
+      renderWorkspace();
+    }
+
+    function addUnitTestFile() {
+      const targetMod = (activeFile && activeFile.endsWith(".py") && !activeFile.startsWith("test_"))
+        ? activeFile.replace(/\.py$/, "")
+        : "main";
+      const testName = "test_" + targetMod + ".py";
+      if (!files[testName]) {
+        saveCheckpoint("Added " + testName);
+        files[testName] =
+          "import unittest\n\n" +
+          "class Test" + targetMod.replace(/[^a-zA-Z0-9]/g, "") + "(unittest.TestCase):\n" +
+          "    def test_sample(self):\n" +
+          "        self.assertEqual(1 + 1, 2)\n\n" +
+          "if __name__ == '__main__':\n" +
+          "    unittest.main()\n";
+      }
+      activeFile = testName;
+      renderWorkspace();
+    }
+
+    function renameCurrentFile() {
+      if (!activeFile) return;
+      const next = prompt("Rename " + activeFile + " to:", activeFile);
+      if (!next || !next.trim() || next.trim() === activeFile) return;
+      saveCheckpoint("Renamed " + activeFile);
+      files[next.trim()] = files[activeFile];
+      delete files[activeFile];
+      activeFile = next.trim();
+      renderWorkspace();
+      syncAccountNow(true);
+    }
+
+    async function openDiffModal() {
+      if (!checkpoints.length) saveCheckpoint("Initial baseline");
+      const sel = document.getElementById("snapshotSelect");
+      sel.innerHTML = "";
+      checkpoints.slice().reverse().forEach((cp, revIdx) => {
+        const realIdx = checkpoints.length - 1 - revIdx;
+        const norm = normalizeCheckpoint(cp);
+        const opt = document.createElement("option");
+        opt.value = realIdx;
+        opt.textContent = "#" + (realIdx + 1) + " • " + norm.ts + " (" + norm.label + ")";
+        sel.appendChild(opt);
+      });
+      document.getElementById("diffModal").classList.add("open");
+      await renderSelectedDiff();
+    }
+
+    async function renderSelectedDiff() {
+      const idx = parseInt(document.getElementById("snapshotSelect").value, 10);
+      const norm = normalizeCheckpoint(checkpoints[idx]);
+      const box = document.getElementById("diffContainer");
+      const title = document.getElementById("diffSummaryTitle");
+      box.innerHTML = "<div style='color:var(--muted);font-size:13px;'>Computing diff...</div>";
+      const res = await fetch("/workspace/diff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ base_files: norm.files, current_files: files })
+      });
+      const data = await res.json();
+      title.textContent = "Diff: " + data.changed_files + " file(s) (+" + data.added + " / -" + data.removed + ")";
+      if (!data.files || !data.files.length) {
+        box.innerHTML = "<div style='color:var(--muted);font-size:13px;padding:12px;'>No changes between this snapshot and current workspace.</div>";
+        return;
+      }
+      box.innerHTML = "";
+      data.files.forEach(f => {
+        const card = document.createElement("div");
+        card.className = "diff-file";
+        card.innerHTML = "<div class='diff-hdr'><span>" + f.path + " (" + f.status + ")</span><span>+" + f.added + " / -" + f.removed + "</span></div>";
+        const pre = document.createElement("div");
+        pre.className = "diff-pre";
+        (f.patch || "(Binary or empty diff)").split("\n").forEach(line => {
+          const span = document.createElement("div");
+          if (line.startsWith("+") && !line.startsWith("+++")) span.className = "d-add";
+          else if (line.startsWith("-") && !line.startsWith("---")) span.className = "d-del";
+          else if (line.startsWith("@@")) span.className = "d-hunk";
+          span.textContent = line;
+          pre.appendChild(span);
+        });
+        card.appendChild(pre);
+        box.appendChild(card);
+      });
+    }
+
+    function rollbackToSelected() {
+      const idx = parseInt(document.getElementById("snapshotSelect").value, 10);
+      const norm = normalizeCheckpoint(checkpoints[idx]);
+      if (!confirm("Rollback workspace to snapshot #" + (idx + 1) + " (" + norm.label + ")?")) return;
+      saveCheckpoint("Before rollback");
+      files = norm.files;
       activeFile = Object.keys(files)[0] || "";
       syncFiles();
       renderWorkspace();
+      syncAccountNow(true);
+      document.getElementById("diffModal").classList.remove("open");
+    }
+
+    function openGitSyncModal() {
+      document.getElementById("ghRepoInput").value = localStorage.getItem("c7_gh_repo") || "";
+      document.getElementById("ghBranchInput").value = localStorage.getItem("c7_gh_branch") || "main";
+      document.getElementById("ghTokenInput").value = localStorage.getItem("c7_gh_token") || "";
+      document.getElementById("ghSyncStatus").textContent = "";
+      document.getElementById("gitSyncModal").classList.add("open");
+    }
+
+    async function pullFromGitHub() {
+      const repo = document.getElementById("ghRepoInput").value.trim();
+      const branch = document.getElementById("ghBranchInput").value.trim() || "main";
+      const token = document.getElementById("ghTokenInput").value.trim();
+      const st = document.getElementById("ghSyncStatus");
+      if (!repo) { st.textContent = "Enter owner/repo first."; return; }
+      localStorage.setItem("c7_gh_repo", repo);
+      localStorage.setItem("c7_gh_branch", branch);
+      if (token) localStorage.setItem("c7_gh_token", token);
+      st.textContent = "Pulling " + repo + "@" + branch + "...";
+      const res = await fetch("/github/pull", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repo, branch, token })
+      });
+      const data = await res.json();
+      if (!res.ok) { st.textContent = "Pull failed: " + (data.detail || res.status); return; }
+      saveCheckpoint("Before GitHub pull");
+      files = data.files;
+      activeFile = Object.keys(files)[0] || "";
+      syncFiles();
+      renderWorkspace();
+      syncAccountNow(true);
+      st.textContent = "Pulled " + Object.keys(data.files).length + " files from " + data.owner + "/" + data.repo + " (" + data.commit_sha + ")";
+    }
+
+    async function pushToGitHub() {
+      const repo = document.getElementById("ghRepoInput").value.trim();
+      const branch = document.getElementById("ghBranchInput").value.trim() || "main";
+      const token = document.getElementById("ghTokenInput").value.trim();
+      const commit_message = document.getElementById("ghCommitMsg").value.trim() || "Sync workspace from C7";
+      const st = document.getElementById("ghSyncStatus");
+      if (!repo || !token) { st.textContent = "Repo and GitHub Token are required to push."; return; }
+      localStorage.setItem("c7_gh_repo", repo);
+      localStorage.setItem("c7_gh_branch", branch);
+      localStorage.setItem("c7_gh_token", token);
+      st.textContent = "Pushing " + Object.keys(files).length + " files to " + repo + "@" + branch + "...";
+      const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+      const res = await fetch("/github/push", {
+        method: "POST",
+        headers: hdrs,
+        body: JSON.stringify({ repo, branch, token, commit_message, files })
+      });
+      const data = await res.json();
+      if (!res.ok) { st.textContent = "Push failed: " + (data.detail || res.status); return; }
+      saveCheckpoint("Pushed " + data.commit_sha);
+      st.textContent = "Pushed " + data.files_pushed + " files -> commit " + data.commit_sha + " on " + data.branch;
     }
 
     function syncFiles() {
@@ -829,6 +1035,8 @@
       }
     }
 
+    let lastBuildReport = null;
+
     async function runCurrentFile() {
       if (!activeFile) return;
       if (activeFile.endsWith(".html")) {
@@ -836,20 +1044,52 @@
         document.getElementById("previewModal").classList.add("open");
         return;
       }
-      terminal.textContent = "$ Running " + activeFile + "...";
+      terminal.style.color = "#8ab4f8";
+      terminal.textContent = "$ Building & testing " + activeFile + " in isolated sandbox...";
       const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
       if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
       const res = await fetch("/run", { method: "POST", headers: hdrs, body: JSON.stringify({ filename: activeFile, files }) });
       const data = await res.json();
-      terminal.textContent = "$ python3 " + activeFile + "\n" + (data.output || data.detail);
+      if (!res.ok) {
+        terminal.style.color = "#f28b82";
+        terminal.textContent = "Error: " + (data.detail || "Build failed");
+        return;
+      }
+      lastBuildReport = data;
+      const lines = [];
+      lines.push("=== BUILD REPORT (" + (data.build_id || "run") + " • " + (data.duration_ms || 0) + "ms • " + (data.isolation || "sandbox") + ") ===");
+      if (data.dependencies && data.dependencies.length) {
+        lines.push("Dependencies: " + data.dependencies.join(", "));
+      }
+      if (data.tests && data.tests.total > 0) {
+        lines.push("Unit Tests: " + data.tests.passed + "/" + data.tests.total + " passed, " + data.tests.failed + " failed");
+      }
+      if (data.logs && data.logs.length) {
+        lines.push("--- Build Logs ---");
+        lines.push(data.logs.join("\n"));
+      }
+      lines.push("--- Program Output ---");
+      lines.push(data.output || "(No output)");
+      if (data.diagnosis) {
+        lines.push("--- Error Diagnosis ---");
+        lines.push("[" + data.diagnosis.error_type + "] " + data.diagnosis.message);
+        if (data.diagnosis.file) lines.push("Location: " + data.diagnosis.file + ":" + data.diagnosis.line + " -> " + data.diagnosis.code_line);
+        lines.push("Fix Hint: " + data.diagnosis.hint);
+      }
+      terminal.style.color = data.ok ? "#81c995" : "#f28b82";
+      terminal.textContent = lines.join("\n");
     }
 
     async function downloadZip() {
-      const res = await fetch("/export-zip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ files }) });
+      const res = await fetch("/export-zip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files, report: lastBuildReport })
+      });
       const blob = await res.blob();
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "C7-GousuLab.zip";
+      a.download = "C7-GousuLab-Export.zip";
       a.click();
     }
 
@@ -957,7 +1197,7 @@
         try { cmds.push(JSON.parse(match[1])); } catch (_) {}
       }
       if (written.length > 0) {
-        if (commitToDisk) syncFiles();
+        if (commitToDisk) { saveCheckpoint("AI updated " + written.join(", ")); syncFiles(); }
         displayMd = displayMd.replace(fileRegex, (_, fn) => "\n> **Created file:** `" + fn.trim() + "`\n");
       }
       if (cmds.length > 0) displayMd = displayMd.replace(cmdRegex, "");
@@ -1018,8 +1258,16 @@
     function appendExecCard(container, item) {
       const div = document.createElement("div");
       div.className = "exec-card" + (item.ok ? "" : " fail");
-      div.innerHTML = "<div><strong>" + (item.ok ? "Passed" : "Failed") + ":</strong> <code>" + item.file + "</code></div><div class='exec-out'></div>";
-      div.querySelector(".exec-out").textContent = item.output;
+      const meta = [];
+      if (item.duration_ms) meta.push(item.duration_ms + "ms");
+      if (item.tests && item.tests.total > 0) meta.push("Tests " + item.tests.passed + "/" + item.tests.total);
+      const badge = meta.length ? " (" + meta.join(" • ") + ")" : "";
+      div.innerHTML = "<div><strong>" + (item.ok ? "Build Passed" : "Build Failed") + ":</strong> <code>" + item.file + "</code>" + badge + "</div><div class='exec-out'></div>";
+      let bodyText = item.output || "";
+      if (item.diagnosis) {
+        bodyText += "\n\nDiagnosis [" + item.diagnosis.error_type + "]: " + item.diagnosis.hint;
+      }
+      div.querySelector(".exec-out").textContent = bodyText;
       container.appendChild(div);
     }
 
