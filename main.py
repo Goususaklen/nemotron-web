@@ -725,18 +725,21 @@ async def chat(
             providers = []
             if gemini_key:
                 providers.append(
-                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 4096)
+                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=18.0), "gemini-2.5-flash", None, 4096)
                 )
             if groq_key:
                 providers.append(
-                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=15.0), "meta-llama/llama-4-scout-17b-16e-instruct", None, 4096)
+                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=18.0), "meta-llama/llama-4-scout-17b-16e-instruct", None, 4096)
                 )
             if api_key:
                 providers.append(
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "nvidia/nemotron-nano-12b-v2-vl", None, 4096)
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "moonshotai/kimi-k3.1-pro", None, 4096)
                 )
                 providers.append(
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.2-11b-vision-instruct", None, 4096)
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "mistralai/mistral-small-3.2-24b-instruct-2506", None, 4096)
+                )
+                providers.append(
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "nvidia/nemotron-nano-12b-v2-vl", None, 4096)
                 )
         elif is_guest:
             providers = []
@@ -798,7 +801,7 @@ async def chat(
             full_messages = [{"role": "system", "content": sys_prompt}] + formatted_convo
             round_answer = ""
             succeeded = False
-            last_err = None
+            all_errs = []
 
             for p_client, p_model, p_extra, p_tokens in providers:
                 try:
@@ -826,11 +829,11 @@ async def chat(
                     succeeded = True
                     break
                 except Exception as pe:
-                    last_err = f"{p_model}: {pe}"
+                    all_errs.append(f"{p_model}: {pe}")
                     continue
 
             if not succeeded:
-                yield json.dumps({"type": "error", "text": last_err or "All providers failed."}) + "\n"
+                yield json.dumps({"type": "error", "text": " | ".join(all_errs) or "All providers failed."}) + "\n"
                 return
 
             edits = re.findall(r"<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]*?)<<<END_FILE>>>", round_answer)
