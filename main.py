@@ -224,9 +224,58 @@ import sqlite3, hashlib, hmac, base64, time
 AUTH_SECRET = (os.environ.get("APP_PIN") or os.environ.get("NVIDIA_API_KEY") or "c7-gousulab-secret-key").encode()
 DB_PATH = os.environ.get("C7_DB_PATH", "c7_users.db")
 
-def init_auth_db():
+TURSO_URL = os.environ.get("TURSO_DATABASE_URL", "").strip().replace("libsql://", "https://").rstrip("/")
+TURSO_TOKEN = os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+
+def _turso_val(v):
+    if v is None:
+        return {"type": "null"}
+    if isinstance(v, int):
+        return {"type": "integer", "value": str(v)}
+    if isinstance(v, float):
+        return {"type": "float", "value": v}
+    return {"type": "text", "value": str(v)}
+
+def db_query(sql: str, params: tuple = (), fetch: str = "none"):
+    if TURSO_URL and TURSO_TOKEN:
+        import urllib.request
+        stmt = {"sql": sql}
+        if params:
+            stmt["args"] = [_turso_val(p) for p in params]
+        body = json.dumps({"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{TURSO_URL}/v2/pipeline",
+            data=body,
+            headers={"Authorization": f"Bearer {TURSO_TOKEN}", "Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+        first = res["results"][0]
+        if first["type"] == "error":
+            raise RuntimeError(first["error"].get("message", "Turso SQL error"))
+        result = first["response"]["result"]
+        rows = [[cell.get("value") for cell in row] for row in result.get("rows", [])]
+        if fetch == "one":
+            return rows[0] if rows else None
+        if fetch == "all":
+            return rows
+        return result.get("last_insert_rowid")
+
     conn = sqlite3.connect(DB_PATH)
-    conn.execute("""
+    cur = conn.execute(sql, params)
+    if fetch == "one":
+        out = cur.fetchone()
+    elif fetch == "all":
+        out = cur.fetchall()
+    else:
+        out = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return out
+
+def init_auth_db():
+    db_query("""
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -237,13 +286,17 @@ def init_auth_db():
             history_json TEXT DEFAULT '[]',
             files_json TEXT DEFAULT '{}',
             memory_text TEXT DEFAULT '',
+            plan TEXT DEFAULT 'free',
+            plan_expires REAL DEFAULT 0,
+            utr_ref TEXT DEFAULT '',
             created_at REAL
         )
     """)
-    conn.commit()
-    conn.close()
 
-init_auth_db()
+try:
+    init_auth_db()
+except Exception as e:
+    print("DB init warning:", e)
 
 def hash_password(password: str, salt_hex: str = None) -> tuple[str, str]:
     if not salt_hex:
@@ -302,18 +355,15 @@ def auth_signup(req: SignupRequest):
     owner_email = os.environ.get("OWNER_EMAIL", "").strip().lower()
     role = "owner" if (owner_email and email == owner_email) else "member"
 
-    conn = sqlite3.connect(DB_PATH)
     try:
-        cur = conn.execute(
+        uid = int(db_query(
             "INSERT INTO users (name, email, pw_hash, salt, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
             (name, email, pw_hash, salt, role, time.time())
-        )
-        conn.commit()
-        uid = cur.lastrowid
-    except sqlite3.IntegrityError:
-        conn.close()
-        raise HTTPException(status_code=409, detail="An account with this email already exists.")
-    conn.close()
+        ))
+    except Exception as e:
+        if "UNIQUE" in str(e).upper():
+            raise HTTPException(status_code=409, detail="An account with this email already exists.")
+        raise HTTPException(status_code=500, detail=f"Database error: {e}")
 
     token = make_token(uid, email, role)
     return {"token": token, "user": {"id": uid, "name": name, "email": email, "role": role}}
@@ -321,12 +371,13 @@ def auth_signup(req: SignupRequest):
 @app.post("/auth/login")
 def auth_login(req: LoginRequest):
     email = req.email.strip().lower()
-    conn = sqlite3.connect(DB_PATH)
-    row = conn.execute(
+    row = db_query(
         "SELECT id, name, email, pw_hash, salt, role, history_json, files_json, memory_text FROM users WHERE email = ?",
-        (email,)
-    ).fetchone()
-    conn.close()
+        (email,),
+        fetch="one"
+    )
+    if row:
+        row = (int(row[0]), row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8])
 
     if not row:
         raise HTTPException(status_code=401, detail="Invalid email or password.")
@@ -351,12 +402,13 @@ def auth_me(authorization: Optional[str] = Header(default="")):
     claims = verify_token(authorization)
     if not claims:
         raise HTTPException(status_code=401, detail="Session expired or invalid.")
-    conn = sqlite3.connect(DB_PATH)
-    row = conn.execute(
+    row = db_query(
         "SELECT id, name, email, role, history_json, files_json, memory_text FROM users WHERE id = ?",
-        (claims["uid"],)
-    ).fetchone()
-    conn.close()
+        (int(claims["uid"]),),
+        fetch="one"
+    )
+    if row:
+        row = (int(row[0]), row[1], row[2], row[3], row[4], row[5], row[6])
     if not row:
         raise HTTPException(status_code=404, detail="User not found.")
     uid, name, email, role, hist_j, files_j, mem_t = row
@@ -374,13 +426,10 @@ def auth_sync(req: SyncRequest, authorization: Optional[str] = Header(default=""
     claims = verify_token(authorization)
     if not claims:
         raise HTTPException(status_code=401, detail="Not logged in.")
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute(
+    db_query(
         "UPDATE users SET history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
-        (json.dumps(req.history[-40:]), json.dumps(req.files), req.memory, claims["uid"])
+        (json.dumps(req.history[-40:]), json.dumps(req.files), req.memory, int(claims["uid"]))
     )
-    conn.commit()
-    conn.close()
     return {"ok": True}
 
 @app.post("/chat")
