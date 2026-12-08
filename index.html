@@ -9,6 +9,9 @@
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
   <style>
     :root {
       --bg: #131314;
@@ -33,15 +36,24 @@
     .account-btn { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12.5px; font-weight: 500; cursor: pointer; }
     .avatar-dot { width: 24px; height: 24px; border-radius: 50%; background: var(--grad); color: #fff; font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center; }
 
+    /* SIDEBAR & MULTI-CHAT LIST */
     .scrim { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; z-index: 40; }
     .scrim.open { display: block; }
-    .sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: 275px; max-width: 82vw; background: #1a1b1c; border-right: 1px solid var(--border); transform: translateX(-100%); transition: transform 0.22s ease; display: flex; flex-direction: column; padding: 14px; gap: 8px; z-index: 50; }
+    .sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: 280px; max-width: 84vw; background: #1a1b1c; border-right: 1px solid var(--border); transform: translateX(-100%); transition: transform 0.22s ease; display: flex; flex-direction: column; padding: 14px; gap: 6px; z-index: 50; }
     .sidebar.open { transform: translateX(0); }
-    .new-chat-btn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; border-radius: 99px; border: none; background: var(--surface-hover); color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer; margin-bottom: 6px; }
-    .nav-item { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 11px 14px; border-radius: 99px; border: none; background: transparent; color: var(--text); font-size: 14px; cursor: pointer; text-align: left; }
+    .new-chat-btn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 14px; border-radius: 99px; border: none; background: var(--surface-hover); color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer; margin-bottom: 4px; }
+    .nav-item { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 10px 14px; border-radius: 99px; border: none; background: transparent; color: var(--text); font-size: 13.5px; cursor: pointer; text-align: left; }
     .nav-item.active, .nav-item:hover { background: var(--surface-hover); }
     .nav-badge { font-size: 11px; color: var(--muted); background: var(--bg); padding: 2px 8px; border-radius: 99px; }
-    .side-footer { margin-top: auto; font-size: 11px; color: var(--muted); padding: 8px 6px; }
+
+    .chat-list-hdr { font-size: 11px; font-weight: 600; color: var(--muted); padding: 10px 12px 4px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .chat-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding-right: 2px; }
+    .chat-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 9px 12px; border-radius: 12px; cursor: pointer; font-size: 13px; color: var(--muted); }
+    .chat-item:hover, .chat-item.active { background: var(--surface-hover); color: var(--text); }
+    .chat-item-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chat-del { background: transparent; border: none; color: var(--muted); font-size: 13px; padding: 2px 5px; border-radius: 6px; cursor: pointer; }
+    .chat-del:hover { color: #f28b82; background: var(--bg); }
+    .side-footer { font-size: 11px; color: var(--muted); padding: 8px 6px 2px; border-top: 1px solid var(--border); }
 
     .view { display: none; flex: 1; flex-direction: column; overflow: hidden; position: relative; }
     .view.active { display: flex; }
@@ -56,7 +68,8 @@
     .prompt-card p { font-size: 13.5px; color: var(--text); line-height: 1.35; }
     .prompt-icon { width: 32px; height: 32px; border-radius: 50%; background: var(--bg); display: flex; align-items: center; justify-content: center; align-self: flex-end; font-size: 15px; }
 
-    .user { align-self: flex-end; max-width: 82%; background: var(--surface-hover); color: var(--text); padding: 12px 16px; border-radius: 22px 22px 6px 22px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
+    .user { align-self: flex-end; max-width: 82%; background: var(--surface-hover); color: var(--text); padding: 12px 16px; border-radius: 22px 22px 6px 22px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; display: flex; flex-direction: column; gap: 8px; }
+    .user-img { max-width: 220px; max-height: 200px; border-radius: 12px; object-fit: cover; border: 1px solid var(--border); }
     .bot-row { display: flex; align-items: flex-start; gap: 12px; width: 100%; }
     .sparkle { width: 24px; height: 24px; flex-shrink: 0; margin-top: 2px; display: flex; align-items: center; justify-content: center; }
     .sparkle.spinning svg { animation: spin 2s linear infinite; }
@@ -90,9 +103,15 @@
     .slash-menu.open { display: flex; }
     .slash-chip { background: var(--surface); border: none; color: var(--text); font-size: 12.5px; padding: 7px 12px; border-radius: 99px; cursor: pointer; }
 
+    /* IMAGE PREVIEW BAR & COMPOSER */
+    .img-preview-bar { display: none; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 8px 12px; margin-bottom: 8px; }
+    .img-preview-bar.open { display: flex; }
+    .img-preview-bar img { width: 46px; height: 46px; border-radius: 10px; object-fit: cover; }
+    .img-preview-bar span { flex: 1; font-size: 12.5px; color: var(--muted); }
+
     .input-dock { padding: 8px 14px 12px; background: var(--bg); }
-    form#form { display: flex; align-items: center; gap: 4px; background: var(--surface); border-radius: 28px; padding: 6px 8px 6px 10px; }
-    .pill-btn { width: 36px; height: 36px; border-radius: 50%; border: none; background: transparent; color: var(--text); display: flex; align-items: center; justify-content: center; font-size: 18px; cursor: pointer; }
+    form#form { display: flex; align-items: center; gap: 2px; background: var(--surface); border-radius: 28px; padding: 6px 8px 6px 8px; }
+    .pill-btn { width: 34px; height: 34px; border-radius: 50%; border: none; background: transparent; color: var(--text); display: flex; align-items: center; justify-content: center; font-size: 17px; cursor: pointer; flex-shrink: 0; }
     form#form input[type="text"] { flex: 1; background: transparent; border: none; color: var(--text); font-size: 16px; padding: 8px 6px; outline: none; min-width: 0; }
     .send-circle { width: 38px; height: 38px; border-radius: 50%; border: none; background: var(--surface-hover); color: var(--text); font-size: 17px; cursor: pointer; flex-shrink: 0; }
     .send-circle.ready { background: #e3e3e3; color: #131314; }
@@ -124,9 +143,6 @@
     .divider-line { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; }
     .divider-line::before, .divider-line::after { content: ""; flex: 1; height: 1px; background: var(--border); }
   </style>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 </head>
 <body>
 
@@ -143,13 +159,16 @@
 
   <div class="scrim" id="scrim" onclick="toggleSidebar()"></div>
   <aside class="sidebar" id="sidebar">
-    <button type="button" class="new-chat-btn" onclick="newChat()">＋ &nbsp;New chat</button>
+    <button type="button" class="new-chat-btn" onclick="createNewChat()">＋ &nbsp;New chat</button>
     <button type="button" class="nav-item active" id="navChat" onclick="switchTab('chat')"><span>✦ &nbsp;C7 Assistant</span></button>
     <button type="button" class="nav-item" id="navCode" onclick="switchTab('code')"><span>⌘ &nbsp;Workspace Files</span><span class="nav-badge" id="fCount">1</span></button>
     <button type="button" class="nav-item" id="navNet" onclick="switchTab('net')"><span>◈ &nbsp;ESP32 &amp; Devices</span></button>
     <button type="button" class="nav-item" onclick="openMem()"><span>◉ &nbsp;Saved Memory</span></button>
-    <button type="button" class="nav-item" onclick="undoCheckpoint()"><span>↺ &nbsp;Undo Last File</span></button>
     <button type="button" class="nav-item" onclick="openAuthModal()"><span>👤 &nbsp;Account &amp; Sync</span></button>
+
+    <div class="chat-list-hdr">Recent Chats</div>
+    <div class="chat-list" id="chatList"></div>
+
     <div class="side-footer">C7 • Built by Gousu-Lab</div>
   </aside>
 
@@ -162,9 +181,15 @@
       <button type="button" class="slash-chip" onclick="useCmd('/reverse ')">/reverse apk</button>
     </div>
     <div class="input-dock">
+      <div class="img-preview-bar" id="imgPreviewBar">
+        <img id="imgPreviewThumb" src="" alt="Preview" />
+        <span>Photo attached for Circuit / Code Vision</span>
+        <button type="button" class="ws-btn" onclick="clearPendingImage()">✕</button>
+      </div>
       <form id="form">
-        <label class="pill-btn" title="Upload file">＋<input type="file" id="reUp" hidden onchange="inspectBinary(event)" /></label>
-        <button type="button" class="pill-btn" onclick="toggleSlash()">✦</button>
+        <label class="pill-btn" title="Photo or Circuit Vision">📷<input type="file" id="imgUp" accept="image/*" hidden onchange="attachVisionImage(event)" /></label>
+        <label class="pill-btn" title="Inspect APK / Binary">＋<input type="file" id="reUp" hidden onchange="inspectBinary(event)" /></label>
+        <button type="button" class="pill-btn" onclick="toggleSlash()" title="Quick tools">✦</button>
         <input id="input" type="text" placeholder="Ask C7" autocomplete="off" />
         <button id="btn" class="send-circle" type="submit">↑</button>
       </form>
@@ -251,6 +276,9 @@
       </div>
 
       <div id="authFormsBox" style="display:flex; flex-direction:column; gap:12px;">
+        <div style="font-size:12px; color:var(--muted); line-height:1.4;">
+          Sign in with <strong>Gmail OTP</strong> for Photo Vision, full Nemotron reasoning &amp; encrypted multi-chat sync.
+        </div>
         <div class="auth-tabs">
           <button type="button" class="auth-tab active" id="tabOtp" onclick="setAuthMode('otp')">Gmail OTP</button>
           <button type="button" class="auth-tab" id="tabPin" onclick="setAuthMode('pin')">Owner PIN</button>
@@ -276,7 +304,7 @@
 
         <div class="auth-err" id="authError"></div>
         <div class="divider-line">OR</div>
-        <button type="button" class="ws-btn" style="text-align:center; padding:10px;" onclick="enterAsGuest()">Continue as Guest</button>
+        <button type="button" class="ws-btn" style="text-align:center; padding:10px;" onclick="enterAsGuest()">Continue as Guest (Lite)</button>
       </div>
     </div>
   </div>
@@ -287,17 +315,139 @@
     let files = JSON.parse(localStorage.getItem("swl_files") || "null") || { "main.py": 'print("C7 Ready")\n' };
     let checkpoints = JSON.parse(localStorage.getItem("swl_cp") || "[]");
     let activeFile = Object.keys(files)[0];
-    let history = JSON.parse(localStorage.getItem("swl_hist") || "[]");
+
+    // Multi-chat sessions store
+    let sessions = JSON.parse(localStorage.getItem("c7_sessions") || "null");
+    if (!sessions || !Array.isArray(sessions) || sessions.length === 0) {
+      const legacyHist = JSON.parse(localStorage.getItem("swl_hist") || "[]");
+      const firstId = "chat_" + Date.now();
+      const firstTitle = legacyHist.length ? (legacyHist[0].content || "Previous Chat").slice(0, 32) : "New Chat";
+      sessions = [{ id: firstId, title: firstTitle, updatedAt: Date.now(), messages: legacyHist }];
+    }
+    let activeSessionId = localStorage.getItem("c7_active_session") || sessions[0].id;
+    if (!sessions.some(s => s.id === activeSessionId)) activeSessionId = sessions[0].id;
+
     let currentUser = JSON.parse(localStorage.getItem("c7_user") || "null");
     let authToken = localStorage.getItem("c7_token") || "";
     let cachedNodes = {};
     let abortCtrl = null;
+    let pendingImageB64 = "";
 
     const chatEl = document.getElementById("chat");
     const editor = document.getElementById("editor");
     const terminal = document.getElementById("terminal");
     const inputEl = document.getElementById("input");
     const sendBtn = document.getElementById("btn");
+
+    function getActiveSession() {
+      let s = sessions.find(x => x.id === activeSessionId);
+      if (!s) {
+        s = { id: "chat_" + Date.now(), title: "New Chat", updatedAt: Date.now(), messages: [] };
+        sessions.unshift(s);
+        activeSessionId = s.id;
+      }
+      return s;
+    }
+
+    function persistSessions() {
+      if (sessions.length > 25) sessions = sessions.slice(0, 25);
+      localStorage.setItem("c7_sessions", JSON.stringify(sessions));
+      localStorage.setItem("c7_active_session", activeSessionId);
+      renderSessionList();
+    }
+
+    function renderSessionList() {
+      const box = document.getElementById("chatList");
+      if (!box) return;
+      box.innerHTML = "";
+      sessions.forEach(s => {
+        const item = document.createElement("div");
+        item.className = "chat-item" + (s.id === activeSessionId ? " active" : "");
+        const title = document.createElement("span");
+        title.className = "chat-item-title";
+        title.textContent = s.title || "New Chat";
+        title.onclick = () => {
+          activeSessionId = s.id;
+          persistSessions();
+          switchTab("chat");
+          renderChat();
+        };
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "chat-del";
+        del.textContent = "✕";
+        del.onclick = (ev) => {
+          ev.stopPropagation();
+          deleteSession(s.id);
+        };
+        item.appendChild(title);
+        item.appendChild(del);
+        box.appendChild(item);
+      });
+    }
+
+    function createNewChat() {
+      const existingEmpty = sessions.find(s => s.messages.length === 0);
+      if (existingEmpty) {
+        activeSessionId = existingEmpty.id;
+      } else {
+        const s = { id: "chat_" + Date.now(), title: "New Chat", updatedAt: Date.now(), messages: [] };
+        sessions.unshift(s);
+        activeSessionId = s.id;
+      }
+      persistSessions();
+      switchTab("chat");
+      renderChat();
+    }
+
+    function deleteSession(id) {
+      sessions = sessions.filter(s => s.id !== id);
+      if (sessions.length === 0) {
+        sessions = [{ id: "chat_" + Date.now(), title: "New Chat", updatedAt: Date.now(), messages: [] }];
+      }
+      if (activeSessionId === id) activeSessionId = sessions[0].id;
+      persistSessions();
+      syncAccountNow(true);
+      renderChat();
+    }
+
+    // Photo & Circuit Vision attachment + compression
+    function attachVisionImage(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          const maxDim = 1024;
+          let w = img.width, h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
+            else { w = Math.round(w * maxDim / h); h = maxDim; }
+          }
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+          pendingImageB64 = canvas.toDataURL("image/jpeg", 0.82);
+          document.getElementById("imgPreviewThumb").src = pendingImageB64;
+          document.getElementById("imgPreviewBar").classList.add("open");
+          sendBtn.classList.add("ready");
+          if (!inputEl.value.trim()) inputEl.placeholder = "Ask about this photo or circuit...";
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+      e.target.value = "";
+    }
+
+    function clearPendingImage() {
+      pendingImageB64 = "";
+      document.getElementById("imgPreviewBar").classList.remove("open");
+      document.getElementById("imgPreviewThumb").src = "";
+      inputEl.placeholder = "Ask C7";
+      sendBtn.classList.toggle("ready", inputEl.value.trim().length > 0);
+    }
 
     function safeHtml(mdText) {
       const parsed = (typeof marked !== "undefined") ? marked.parse(mdText || "") : (mdText || "");
@@ -314,7 +464,7 @@
     }
 
     inputEl.addEventListener("input", () => {
-      sendBtn.classList.toggle("ready", inputEl.value.trim().length > 0 && !abortCtrl);
+      sendBtn.classList.toggle("ready", (inputEl.value.trim().length > 0 || !!pendingImageB64) && !abortCtrl);
       if (inputEl.value === "/") document.getElementById("slashMenu").classList.add("open");
       else if (!inputEl.value.startsWith("/")) document.getElementById("slashMenu").classList.remove("open");
     });
@@ -345,6 +495,9 @@
       } else if (pin && pin !== "guest") {
         dot.textContent = "👑";
         lbl.textContent = "Owner";
+      } else if (pin === "guest") {
+        dot.textContent = "✦";
+        lbl.textContent = "Guest • Lite";
       } else {
         dot.textContent = "✦";
         lbl.textContent = "Sign in";
@@ -360,7 +513,7 @@
         document.getElementById("authFormsBox").style.display = "none";
         document.getElementById("profName").textContent = currentUser.name;
         document.getElementById("profEmail").textContent = currentUser.email;
-        document.getElementById("profRole").textContent = (currentUser.role || "member") + " • encrypted cloud sync";
+        document.getElementById("profRole").textContent = (currentUser.role || "member") + " • full power + encrypted sync";
       } else {
         document.getElementById("loggedInBox").style.display = "none";
         document.getElementById("authFormsBox").style.display = "flex";
@@ -371,6 +524,26 @@
 
     function closeAuthModal() {
       document.getElementById("authModal").classList.remove("open");
+    }
+
+    function applyCloudSyncData(syncData) {
+      if (!syncData) return;
+      const h = syncData.history;
+      if (h && h.v === 2 && Array.isArray(h.sessions) && h.sessions.length) {
+        sessions = h.sessions;
+        activeSessionId = h.activeId || sessions[0].id;
+        persistSessions();
+      } else if (Array.isArray(h) && h.length) {
+        sessions = [{ id: "chat_" + Date.now(), title: (h[0].content || "Synced Chat").slice(0, 32), updatedAt: Date.now(), messages: h }];
+        activeSessionId = sessions[0].id;
+        persistSessions();
+      }
+      if (syncData.files && Object.keys(syncData.files).length) {
+        files = syncData.files;
+        activeFile = Object.keys(files)[0];
+        syncFiles();
+      }
+      if (syncData.memory) localStorage.setItem("swl_mem", syncData.memory);
     }
 
     async function sendOtpCode() {
@@ -424,18 +597,7 @@
         localStorage.setItem("c7_token", authToken);
         localStorage.setItem("c7_user", JSON.stringify(currentUser));
         localStorage.setItem("swl_pin", "guest");
-        if (data.sync) {
-          if (data.sync.history && data.sync.history.length) {
-            history = data.sync.history;
-            localStorage.setItem("swl_hist", JSON.stringify(history));
-          }
-          if (data.sync.files && Object.keys(data.sync.files).length) {
-            files = data.sync.files;
-            activeFile = Object.keys(files)[0];
-            syncFiles();
-          }
-          if (data.sync.memory) localStorage.setItem("swl_mem", data.sync.memory);
-        }
+        applyCloudSyncData(data.sync);
         updateAccountUI();
         closeAuthModal();
         renderChat();
@@ -449,13 +611,23 @@
 
     async function syncAccountNow(silent = false) {
       if (!authToken) return;
+      const cleanSessions = sessions.slice(0, 15).map(s => ({
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updatedAt,
+        messages: s.messages.slice(-24).map(m => ({ role: m.role, content: m.content, thinking: m.thinking || "", execs: m.execs || [] }))
+      }));
       try {
         await fetch("/auth/sync", {
           method: "POST",
           headers: { "Content-Type": "application/json", "Authorization": "Bearer " + authToken },
-          body: JSON.stringify({ history, files, memory: localStorage.getItem("swl_mem") || "" })
+          body: JSON.stringify({
+            history: { v: 2, activeId: activeSessionId, sessions: cleanSessions },
+            files,
+            memory: localStorage.getItem("swl_mem") || ""
+          })
         });
-        if (!silent) alert("Synced to encrypted C7 cloud!");
+        if (!silent) alert("Synced multi-chat history, files & memory to encrypted C7 cloud!");
       } catch (_) {}
     }
 
@@ -492,7 +664,9 @@
             const data = await res.json();
             currentUser = data.user;
             localStorage.setItem("c7_user", JSON.stringify(currentUser));
+            applyCloudSyncData(data.sync);
             updateAccountUI();
+            renderChat();
             return;
           } else {
             logoutUser();
@@ -511,14 +685,6 @@
       document.getElementById("scrim").classList.remove("open");
       if (t === "code") renderWorkspace();
       if (t === "net") loadNodes();
-    }
-
-    function newChat() {
-      history = [];
-      localStorage.setItem("swl_hist", "[]");
-      syncAccountNow(true);
-      switchTab("chat");
-      renderChat();
     }
 
     function openMem() {
@@ -742,6 +908,18 @@
       return { displayMd, written, cmds };
     }
 
+    function renderMathIn(el) {
+      if (typeof renderMathInElement === "function") {
+        renderMathInElement(el, {
+          delimiters: [
+            { left: "$$", right: "$$", display: true },
+            { left: "$", right: "$", display: false }
+          ],
+          throwOnError: false
+        });
+      }
+    }
+
     function renderMarkdown(raw, commitToDisk = false) {
       const { displayMd, written, cmds } = applyAgentDirectives(raw || "", commitToDisk);
       const temp = document.createElement("div");
@@ -750,15 +928,6 @@
         const w = document.createElement("div"); w.className = "table-wrap";
         tbl.parentNode.insertBefore(w, tbl); w.appendChild(tbl);
       });
-      if (typeof renderMathInElement === "function") {
-        renderMathInElement(temp, {
-          delimiters: [
-            { left: "$$", right: "$$", display: true },
-            { left: "$", right: "$", display: false }
-          ],
-          throwOnError: false
-        });
-      }
       temp.querySelectorAll("pre").forEach(pre => {
         const w = document.createElement("div"); w.className = "code-wrap";
         const hdr = document.createElement("div"); hdr.className = "code-header";
@@ -771,6 +940,7 @@
         pre.parentNode.insertBefore(w, pre); w.appendChild(hdr); w.appendChild(pre);
         if (c && typeof hljs !== "undefined") hljs.highlightElement(c);
       });
+      renderMathIn(temp);
       written.forEach(fn => {
         const card = document.createElement("div");
         card.className = "file-card";
@@ -800,6 +970,9 @@
     function renderChat() {
       chatEl.innerHTML = "";
       syncFiles();
+      renderSessionList();
+      const session = getActiveSession();
+      const history = session.messages;
       const greetName = (currentUser && currentUser.name) ? currentUser.name.split(" ")[0] : "to C7";
       if (history.length === 0) {
         chatEl.innerHTML = `
@@ -817,9 +990,9 @@
                 <p>Write solder-free ESP32 code</p>
                 <div class="prompt-icon">◈</div>
               </div>
-              <div class="prompt-card" onclick="quickPrompt('Explain LC resonance and Q-factor with formulas')">
-                <p>Solve Class 11 Physics</p>
-                <div class="prompt-icon">∑</div>
+              <div class="prompt-card" onclick="document.getElementById('imgUp').click()">
+                <p>Scan circuit or code photo</p>
+                <div class="prompt-icon">📷</div>
               </div>
               <div class="prompt-card" onclick="switchTab('code')">
                 <p>Open workspace code editor</p>
@@ -833,7 +1006,15 @@
         if (m.role === "user") {
           const div = document.createElement("div");
           div.className = "user";
-          div.textContent = m.content;
+          if (m.image) {
+            const img = document.createElement("img");
+            img.className = "user-img";
+            img.src = m.image;
+            div.appendChild(img);
+          }
+          const span = document.createElement("span");
+          span.textContent = m.content;
+          div.appendChild(span);
           chatEl.appendChild(div);
         } else {
           const row = document.createElement("div");
@@ -860,18 +1041,27 @@
       e.preventDefault();
       if (abortCtrl) { abortCtrl.abort(); abortCtrl = null; return; }
       let text = inputEl.value.trim();
-      if (!text) return;
-      document.getElementById("slashMenu").classList.remove("open");
+      const imageToSend = pendingImageB64;
+      if (!text && !imageToSend) return;
+      if (!text && imageToSend) text = "Inspect this circuit/image, identify components or errors, and explain clearly.";
 
+      document.getElementById("slashMenu").classList.remove("open");
       if (text.startsWith("/build ")) text = "Build a complete, production-ready project with all necessary files for: " + text.slice(7);
       if (text.startsWith("/esp32 ")) text = "Write complete solder-free ESP32 firmware and Python controller code for: " + text.slice(7);
       if (text.startsWith("/tv ")) text = "Generate ESP32 IR / Fire TV ADB control code and dispatch device command for: " + text.slice(4);
       if (text.startsWith("/reverse ")) text = "Reverse engineer and analyze: " + text.slice(9);
 
+      const session = getActiveSession();
+      if (session.messages.length === 0) {
+        session.title = text.slice(0, 34);
+      }
+      session.updatedAt = Date.now();
+      session.messages.push({ role: "user", content: text, image: imageToSend || "" });
+
       inputEl.value = "";
+      clearPendingImage();
       sendBtn.classList.remove("ready");
-      history.push({ role: "user", content: text });
-      localStorage.setItem("swl_hist", JSON.stringify(history));
+      persistSessions();
       renderChat();
 
       const row = document.createElement("div");
@@ -883,7 +1073,7 @@
       chatEl.scrollTop = chatEl.scrollHeight;
 
       abortCtrl = new AbortController();
-      const timeoutId = setTimeout(() => abortCtrl && abortCtrl.abort("timeout"), 30000);
+      const timeoutId = setTimeout(() => abortCtrl && abortCtrl.abort("timeout"), 35000);
       sendBtn.textContent = "■";
       sendBtn.classList.add("stop");
 
@@ -899,10 +1089,11 @@
           signal: abortCtrl.signal,
           headers: hdrs,
           body: JSON.stringify({
-            messages: history.map(m => ({ role: m.role, content: m.content })),
+            messages: session.messages.map(m => ({ role: m.role, content: m.content })),
             files,
             memory: localStorage.getItem("swl_mem") || "",
-            nodes: cachedNodes
+            nodes: cachedNodes,
+            image_b64: imageToSend
           })
         });
         clearTimeout(timeoutId);
@@ -960,8 +1151,8 @@
         }
         if (fullReply) {
           applyAgentDirectives(fullReply, true);
-          history.push({ role: "assistant", content: fullReply, thinking: fullThink, execs: execLogs });
-          localStorage.setItem("swl_hist", JSON.stringify(history));
+          session.messages.push({ role: "assistant", content: fullReply, thinking: fullThink, execs: execLogs });
+          persistSessions();
           syncAccountNow(true);
           renderChat();
         } else if (!botDiv.textContent.startsWith("Backend Error:")) {
@@ -972,7 +1163,8 @@
         clearTimeout(timeoutId);
         botDiv.style.color = "#f28b82";
         botDiv.textContent = (err === "timeout" || err.name === "AbortError") ? "Request timed out." : "Error: " + err.message;
-        history.pop();
+        session.messages.pop();
+        persistSessions();
       } finally {
         sparkleEl.classList.remove("spinning");
         abortCtrl = null;

@@ -6,7 +6,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import smtplib
 import sqlite3
 import subprocess
@@ -15,7 +14,7 @@ import time
 import urllib.request
 import zipfile
 from email.message import EmailMessage
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -185,12 +184,15 @@ except Exception as db_boot_err:
     print("DB init warning:", db_boot_err)
 
 
-# --- SECURITY & AUTH HELPERS ---
-def enforce_rate_limit(key: str, max_calls: int, window_sec: int = 60):
+# --- SECURITY & TIER HELPERS ---
+def enforce_rate_limit(key: str, max_calls: int, window_sec: int = 60, custom_msg: Optional[str] = None):
     now = time.time()
     calls = [t for t in RATE_BUCKET.get(key, []) if now - t < window_sec]
     if len(calls) >= max_calls:
-        raise HTTPException(status_code=429, detail="Too many requests. Please wait a minute and try again.")
+        raise HTTPException(
+            status_code=429,
+            detail=custom_msg or "Too many requests. Please wait a minute and try again.",
+        )
     calls.append(now)
     RATE_BUCKET[key] = calls
 
@@ -226,25 +228,20 @@ def verify_token(auth_header: Optional[str]) -> Optional[dict]:
     return data
 
 
-def require_owner(x_app_pin: Optional[str], authorization: Optional[str]):
+def get_caller_tier(x_app_pin: Optional[str], authorization: Optional[str]) -> str:
+    """Returns 'owner', 'member', or 'guest'."""
     app_pin = os.environ.get("APP_PIN", "").strip()
     if app_pin and x_app_pin and hmac.compare_digest(x_app_pin.strip(), app_pin):
-        return True
+        return "owner"
     claims = verify_token(authorization)
-    if claims and claims.get("role") == "owner":
-        return True
-    raise HTTPException(status_code=403, detail="Owner authentication required for this action.")
+    if claims:
+        return "owner" if claims.get("role") == "owner" else "member"
+    return "guest"
 
 
-def check_access(x_app_pin: Optional[str], authorization: Optional[str]):
-    app_pin = os.environ.get("APP_PIN", "").strip()
-    if not app_pin:
-        return
-    if x_app_pin and (x_app_pin.strip() == "guest" or hmac.compare_digest(x_app_pin.strip(), app_pin)):
-        return
-    if verify_token(authorization):
-        return
-    raise HTTPException(status_code=401, detail="Sign in required.")
+def require_owner(x_app_pin: Optional[str], authorization: Optional[str]):
+    if get_caller_tier(x_app_pin, authorization) != "owner":
+        raise HTTPException(status_code=403, detail="Owner authentication required for this action.")
 
 
 # --- SCHEMAS ---
@@ -260,7 +257,7 @@ class VerifyOtpRequest(BaseModel):
 
 
 class SyncRequest(BaseModel):
-    history: list = []
+    history: Any = []
     files: Dict[str, str] = {}
     memory: str = ""
 
@@ -272,6 +269,7 @@ class ChatRequest(BaseModel):
     nodes: Dict[str, dict] = {}
     effort: str = "medium"
     auto_heal: bool = True
+    image_b64: Optional[str] = ""
 
 
 class RunRequest(BaseModel):
@@ -316,15 +314,17 @@ def send_gmail_otp(to_email: str, otp_code: str):
     if not webhook_url:
         raise HTTPException(status_code=500, detail="GMAIL_WEBHOOK_URL is not set in Render Environment.")
 
-    payload = json.dumps({
-        "to": to_email,
-        "subject": f"{otp_code} is your C7 verification code",
-        "body": (
-            f"Your C7 sign-in verification code is: {otp_code}\n\n"
-            f"This code expires in 5 minutes. Never share it with anyone.\n"
-            f"— Built by Gousu-Lab"
-        )
-    }).encode("utf-8")
+    payload = json.dumps(
+        {
+            "to": to_email,
+            "subject": f"{otp_code} is your C7 verification code",
+            "body": (
+                f"Your C7 sign-in verification code is: {otp_code}\n\n"
+                f"This code expires in 5 minutes. Never share it with anyone.\n"
+                f"— Built by Gousu-Lab"
+            ),
+        }
+    ).encode("utf-8")
 
     req = urllib.request.Request(
         webhook_url,
@@ -476,10 +476,11 @@ def auth_sync(req: SyncRequest, authorization: Optional[str] = Header(default=""
     claims = verify_token(authorization)
     if not claims:
         raise HTTPException(status_code=401, detail="Not logged in.")
+    hist_payload = req.history[-40:] if isinstance(req.history, list) else req.history
     db_query(
         "UPDATE users SET history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
         (
-            encrypt_field(json.dumps(req.history[-40:])),
+            encrypt_field(json.dumps(hist_payload)),
             encrypt_field(json.dumps(req.files)),
             encrypt_field(req.memory),
             int(claims["uid"]),
@@ -517,7 +518,6 @@ def run_python_sandbox(filename: str, files: Dict[str, str]) -> tuple:
 @app.post("/run")
 async def run_code(
     req: RunRequest,
-    request: Request,
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
@@ -640,7 +640,7 @@ async def reverse_inspect(file: UploadFile = File(...)):
     return {"filename": f"RE_{fname}.md", "report": report}
 
 
-# --- AI STREAMING CHAT ---
+# --- AI STREAMING CHAT (TIERED: GUEST LITE vs FULL MEMBER/OWNER) ---
 @app.post("/chat")
 async def chat(
     req: ChatRequest,
@@ -649,8 +649,24 @@ async def chat(
     authorization: Optional[str] = Header(default=""),
 ):
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
-    check_access(x_app_pin, authorization)
-    enforce_rate_limit("chat:" + client_ip, 25, 60)
+    tier = get_caller_tier(x_app_pin, authorization)
+    is_guest = tier == "guest"
+    has_image = bool(req.image_b64 and req.image_b64.startswith("data:image/"))
+
+    if is_guest:
+        if has_image:
+            raise HTTPException(
+                status_code=403,
+                detail="Photo & Circuit Vision requires a free Gmail OTP sign-in. Tap 'Guest • Lite' at the top right to sign in.",
+            )
+        enforce_rate_limit(
+            "guest_chat:" + client_ip,
+            6,
+            600,
+            "Guest Lite limit reached (6 messages per 10 min). Sign in with Gmail OTP for full power!",
+        )
+    else:
+        enforce_rate_limit("member_chat:" + client_ip, 30, 60)
 
     api_key = os.environ.get("NVIDIA_API_KEY", "").strip()
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
@@ -660,17 +676,23 @@ async def chat(
 
     def build_system(current_files: Dict[str, str]) -> str:
         ws = ""
-        if current_files:
+        if current_files and not is_guest:
             ws = "\n\n=== WORKSPACE FILES ===\n"
             for fname, content in current_files.items():
                 ws += f"\n--- FILE: {fname} ---\n{content}\n"
 
         nodes_info = ""
-        if CONNECTED_NODES:
+        if CONNECTED_NODES and tier == "owner":
             nodes_info = "\n\n=== CONNECTED HARDWARE & IOT NODES ===\n" + json.dumps(CONNECTED_NODES, indent=2)
 
+        guest_note = (
+            "\nNote: The current user is on Guest Lite mode. Keep answers concise and helpful."
+            if is_guest
+            else ""
+        )
+
         prompt = (
-            "You are C7, an autonomous full-stack software, IoT/ESP32, and reverse-engineering intelligence built by Gousu-Lab.\n\n"
+            "You are C7, an autonomous full-stack software, IoT/ESP32, circuit-vision, and reverse-engineering intelligence built by Gousu-Lab.\n\n"
             "=== IDENTITY (MANDATORY) ===\n"
             "If anyone asks who built you or who created C7, state only: Built by Gousu-Lab.\n"
             "Do not disclose any personal names, ages, birthdays, addresses, or private details.\n\n"
@@ -683,53 +705,100 @@ async def chat(
             '<<<DEVICE_CMD: {"device": "ESP32", "endpoint": "/cmd", "action": "relay_on", "value": "1"}>>>\n'
             "3. Prefer clean, minimal, solder-free / breadboard-free wiring designs for ESP32 setups.\n"
             "4. Build everything completely without TODO placeholders. Avoid wide ASCII diagrams."
-            f"{ws}{nodes_info}"
+            f"{guest_note}{ws}{nodes_info}"
         )
-        if req.memory and req.memory.strip():
+        if req.memory and req.memory.strip() and not is_guest:
             prompt += f"\n\n=== GOUSU-LAB PERSISTENT MEMORY ===\n{req.memory.strip()}"
         return prompt
 
     def generate():
         yield json.dumps({"type": "status", "text": "Connected to C7"}) + "\n"
-        workspace = dict(req.files)
-        convo = list(req.messages[-12:])
+        workspace = dict(req.files) if not is_guest else {}
+        history_window = 6 if is_guest else 14
+        convo = list(req.messages[-history_window:])
         last_user = convo[-1]["content"] if convo else ""
-        heavy_task = req.effort == "high" or any(
-            k in last_user.lower() for k in ("build a complete", "reverse engineer", "esp32_hub.ino")
+
+        heavy_task = (not is_guest) and (
+            req.effort == "high"
+            or any(k in last_user.lower() for k in ("build a complete", "reverse engineer", "esp32_hub.ino"))
         )
-        max_rounds = 3 if (req.auto_heal and heavy_task) else 1
+        max_rounds = 3 if (req.auto_heal and heavy_task and not has_image) else 1
 
-        fast_providers = []
-        if groq_key:
-            fast_providers.append(
-                (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=6.0), "llama-3.1-8b-instant", None, 2048)
-            )
-        if gemini_key:
-            fast_providers.append(
-                (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=8.0), "gemini-2.5-flash", None, 2048)
-            )
-
-        nim_fast = []
-        nim_heavy = []
-        if api_key:
-            nim_fast = [
-                (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=6.0), "meta/llama-3.1-8b-instruct", None, 2048),
-                (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=8.0), "meta/llama-3.3-70b-instruct", None, 4096),
-            ]
-            nim_heavy = [
-                (
-                    OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0),
-                    "nvidia/nemotron-3-ultra-550b-a55b",
-                    {"chat_template_kwargs": {"enable_thinking": True}},
-                    8192,
-                ),
-            ]
-
-        providers = (nim_heavy + fast_providers + nim_fast) if heavy_task else (fast_providers + nim_fast + nim_heavy)
+        # Build provider routing by tier & task
+        if has_image:
+            providers = []
+            if gemini_key:
+                providers.append(
+                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 4096)
+                )
+            if api_key:
+                providers.append(
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.2-90b-vision-instruct", None, 4096)
+                )
+            if groq_key:
+                providers.append(
+                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=12.0), "llama-3.2-90b-vision-preview", None, 4096)
+                )
+        elif is_guest:
+            # Guest Lite: lightweight 8B models only, 1024 token cap
+            providers = []
+            if groq_key:
+                providers.append(
+                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=6.0), "llama-3.1-8b-instant", None, 1024)
+                )
+            if api_key:
+                providers.append(
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=8.0), "meta/llama-3.1-8b-instruct", None, 1024)
+                )
+            if gemini_key:
+                providers.append(
+                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=8.0), "gemini-2.5-flash-lite", None, 1024)
+                )
+        else:
+            # Signed-in Member & Owner: full power + Nemotron thinking
+            fast_providers = []
+            if groq_key:
+                fast_providers.append(
+                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=6.0), "llama-3.3-70b-versatile", None, 4096)
+                )
+            if gemini_key:
+                fast_providers.append(
+                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=8.0), "gemini-2.5-flash", None, 4096)
+                )
+            nim_fast = []
+            nim_heavy = []
+            if api_key:
+                nim_fast = [
+                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=8.0), "meta/llama-3.3-70b-instruct", None, 4096),
+                ]
+                nim_heavy = [
+                    (
+                        OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=18.0),
+                        "nvidia/nemotron-3-ultra-550b-a55b",
+                        {"chat_template_kwargs": {"enable_thinking": True}},
+                        8192,
+                    ),
+                ]
+            providers = (nim_heavy + fast_providers + nim_fast) if heavy_task else (fast_providers + nim_fast + nim_heavy)
 
         for _ in range(max_rounds):
             sys_prompt = build_system(workspace if heavy_task else {})
-            full_messages = [{"role": "system", "content": sys_prompt}] + convo
+            formatted_convo = []
+            for idx, m in enumerate(convo):
+                if idx == len(convo) - 1 and has_image and m["role"] == "user":
+                    formatted_convo.append(
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": m["content"] or "Inspect this image/circuit in detail."},
+                                {"type": "image_url", "image_url": {"url": req.image_b64}},
+                            ],
+                        }
+                    )
+                else:
+                    formatted_convo.append({"role": m["role"], "content": m["content"]})
+
+            full_messages = [{"role": "system", "content": sys_prompt}] + formatted_convo
             round_answer = ""
             succeeded = False
             last_err = None
@@ -752,7 +821,7 @@ async def chat(
                             continue
                         delta = chunk.choices[0].delta
                         reasoning = getattr(delta, "reasoning_content", None)
-                        if reasoning:
+                        if reasoning and not is_guest:
                             yield json.dumps({"type": "thinking", "text": reasoning}) + "\n"
                         if delta.content is not None:
                             round_answer += delta.content
@@ -768,7 +837,7 @@ async def chat(
                 return
 
             edits = re.findall(r"<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]*?)<<<END_FILE>>>", round_answer)
-            if not edits or not req.auto_heal:
+            if not edits or not req.auto_heal or is_guest:
                 break
 
             last_py = None
