@@ -88,8 +88,8 @@
     .icon-btn:active { transform: scale(0.92); background: var(--surface-2); }
 
     .brand {
-      display: flex; align-items: center; gap: 6px;
-      font-weight: 600; font-size: 16px; letter-spacing: -0.02em;
+      display: flex; align-items: center; gap: 4px;
+      font-weight: 600; font-size: 15px; letter-spacing: -0.02em;
       color: var(--text);
     }
     .brand-ver {
@@ -113,8 +113,8 @@
     .mode-pill {
       position: relative; z-index: 1;
       border: none; background: transparent; color: var(--muted);
-      font-family: var(--sans); font-size: 11px; font-weight: 500;
-      padding: 4px 7px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+      font-family: var(--sans); font-size: 10.5px; font-weight: 500;
+      padding: 4px 6px; border-radius: 999px; cursor: pointer; white-space: nowrap;
       transition: color 0.22s ease, background 0.22s var(--spring), transform 0.15s var(--spring);
     }
     .mode-pill:active { transform: scale(0.94); }
@@ -996,7 +996,14 @@ window.addEventListener("error", function(e) {
       if (item.tests && item.tests.total > 0) meta.push("Tests " + item.tests.passed + "/" + item.tests.total);
       const badge = meta.length ? " (" + meta.join(" • ") + ")" : "";
       div.innerHTML = `<div class="exec-hdr"><strong>${item.ok ? "Build Passed" : "Build Failed"}:</strong> ${item.file}${badge}</div><div class="exec-out"></div>`;
-      let bodyText = item.output || "";
+      let rawOut = item.output || "";
+      let bodyText = rawOut;
+      if (!item.ok && rawOut) {
+        const failHeaders = rawOut.split("\n").filter(l => /^(FAIL:|ERROR:|AssertionError|Traceback)/.test(l.trim()));
+        if (failHeaders.length) {
+          bodyText = "Failed checks:\n" + failHeaders.join("\n") + "\n\n--- Full Log ---\n" + rawOut;
+        }
+      }
       if (item.diagnosis) {
         bodyText += "\n\nDiagnosis [" + item.diagnosis.error_type + "]: " + item.diagnosis.hint;
       }

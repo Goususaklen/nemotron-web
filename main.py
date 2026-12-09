@@ -876,7 +876,7 @@ async def chat(
                 "  * PPT Presentation: build_deck.py using python-pptx (16:9 widescreen) saving presentation.pptx.\n"
                 "  * PDF Document: build_pdf.py using fpdf2 saving document.pdf.\n"
                 "  * Python / ESP32: clean code (solder-free wiring for ESP32) plus requirements.txt if external libraries are used.\n"
-                "- Always end your reply by briefly asking if the user wants any improvements, listing 2 or 3 specific upgrade ideas."
+                "- Never claim unit tests succeeded before sandbox execution runs; briefly list 2 or 3 optional improvements at the end."
             )
         else:
             style_block = (
