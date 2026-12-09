@@ -1045,6 +1045,7 @@ window.addEventListener("error", function(e) {
 
       let fullAnswer = "";
       let fullThink = "";
+      let hadError = false;
       let renderScheduled = false;
       let dirtyAnswer = false;
       let dirtyThink = false;
@@ -1127,6 +1128,7 @@ window.addEventListener("error", function(e) {
               appendExecCard(aiDiv, evt);
               chatBox.scrollTop = chatBox.scrollHeight;
             } else if (evt.type === "error") {
+              hadError = true;
               flushStreamFrame();
               bodyEl.innerHTML += `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">${evt.text}</p>`;
             }
@@ -1137,8 +1139,8 @@ window.addEventListener("error", function(e) {
         parseAndApplyFiles(fullAnswer, true);
         if (fullAnswer.trim()) {
           history.push({ role: "assistant", content: fullAnswer });
-        } else {
-          bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">No text returned by model. Tap Send to retry.</p>`;
+        } else if (!hadError) {
+          bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">Stream closed with 0 tokens. Check Render deploy status or API keys.</p>`;
         }
         localStorage.setItem("c7_history", JSON.stringify(history.slice(-40)));
         document.getElementById("msgCountBadge").textContent = history.length;
