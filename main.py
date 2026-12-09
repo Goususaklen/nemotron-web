@@ -990,6 +990,7 @@ async def chat(
         return cleaned
 
     def generate():
+        _c7_files_emitted = 0
         yield json.dumps({"type": "status", "text": f"C7 V2.1 • {mode.upper()} ({route_reason})"}) + "\n"
         try:
             workspace = dict(req.files) if mode == "builder" else {}
@@ -1179,6 +1180,12 @@ async def chat(
                 )
         except Exception as fatal_gen_err:
             yield json.dumps({"type": "error", "text": f"Stream Error ({type(fatal_gen_err).__name__}): {fatal_gen_err}"}) + "\n"
+
+        if getattr(req, "mode", "") == "builder" and _c7_files_emitted == 0:
+            yield json.dumps({
+                "type": "stream_incomplete",
+                "message": "C7 paused after planning before writing the files.",
+            }) + "\n"
 
     return StreamingResponse(
         generate(),
