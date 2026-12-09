@@ -793,6 +793,15 @@ async def reverse_inspect(file: UploadFile = File(...)):
 
 
 # --- AI STREAMING CHAT (V2.1 SMART ROUTER + RESILIENT AUTO-HEAL) ---
+@app.get("/debug/providers")
+def debug_providers():
+    return {
+        "nvidia": bool(os.environ.get("NVIDIA_API_KEY", "").strip()),
+        "groq": bool(os.environ.get("GROQ_API_KEY", "").strip()),
+        "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        "cooling_down": list(PROVIDER_COOLDOWNS.keys()),
+    }
+
 @app.post("/chat")
 async def chat(
     req: ChatRequest,
@@ -945,165 +954,182 @@ async def chat(
             chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.3-70b-instruct", None, 900))
         return chain
 
+
+    def _normalize_convo(raw_msgs):
+        cleaned = []
+        for m in raw_msgs:
+            role = m.get("role", "user")
+            txt = str(m.get("content", "")).strip()
+            if not txt:
+                continue
+            if cleaned and cleaned[-1]["role"] == role:
+                cleaned[-1]["content"] += "\n\n" + txt
+            else:
+                cleaned.append({"role": role, "content": txt})
+        return cleaned
+
     def generate():
         yield json.dumps({"type": "status", "text": f"C7 V2.1 • {mode.upper()} ({route_reason})"}) + "\n"
-        workspace = dict(req.files) if mode == "builder" else {}
-        history_window = 6 if is_guest else 14
-        convo = [m for m in req.messages[-history_window:] if m.get("role") == "user" or str(m.get("content", "")).strip()]
+        try:
+            workspace = dict(req.files) if mode == "builder" else {}
+            history_window = 6 if is_guest else 14
+            convo = _normalize_convo(req.messages[-history_window:])
 
-        max_rounds = 3 if (req.auto_heal and mode == "builder" and not has_image) else 1
-        temp = 0.78 if mode == "vibe" else (0.35 if mode == "builder" else 0.6)
+            max_rounds = 3 if (req.auto_heal and mode == "builder" and not has_image) else 1
+            temp = 0.78 if mode == "vibe" else (0.35 if mode == "builder" else 0.6)
 
-        raw_providers = build_provider_chain()
-        healthy = [p for p in raw_providers if is_provider_healthy(p[1])]
-        cooling = [p for p in raw_providers if not is_provider_healthy(p[1])]
-        providers = healthy + cooling
+            raw_providers = build_provider_chain()
+            healthy = [p for p in raw_providers if is_provider_healthy(p[1])]
+            cooling = [p for p in raw_providers if not is_provider_healthy(p[1])]
+            providers = healthy + cooling
 
-        for round_idx in range(max_rounds):
-            if round_idx > 0:
-                yield json.dumps({"type": "status", "text": f"Auto-healing code (attempt {round_idx + 1}/{max_rounds})..."}) + "\n"
+            for round_idx in range(max_rounds):
+                if round_idx > 0:
+                    yield json.dumps({"type": "status", "text": f"Auto-healing code (attempt {round_idx + 1}/{max_rounds})..."}) + "\n"
 
-            sys_prompt = build_system(workspace if mode == "builder" else {})
-            formatted_convo = []
-            for idx, m in enumerate(convo):
-                if idx == len(convo) - 1 and has_image and m["role"] == "user":
-                    formatted_convo.append(
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": m["content"] or "Look at this image and explain or help clearly."},
-                                {"type": "image_url", "image_url": {"url": req.image_b64}},
-                            ],
-                        }
-                    )
-                else:
-                    formatted_convo.append({"role": m["role"], "content": m["content"]})
+                sys_prompt = build_system(workspace if mode == "builder" else {})
+                formatted_convo = []
+                for idx, m in enumerate(convo):
+                    if idx == len(convo) - 1 and has_image and m["role"] == "user":
+                        formatted_convo.append(
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": m["content"] or "Look at this image and explain or help clearly."},
+                                    {"type": "image_url", "image_url": {"url": req.image_b64}},
+                                ],
+                            }
+                        )
+                    else:
+                        formatted_convo.append({"role": m["role"], "content": m["content"]})
 
-            full_messages = [{"role": "system", "content": sys_prompt}] + formatted_convo
-            round_answer = ""
-            succeeded = False
-            all_errs = []
+                full_messages = [{"role": "system", "content": sys_prompt}] + formatted_convo
+                round_answer = ""
+                succeeded = False
+                all_errs = []
 
-            for p_client, p_model, p_extra, p_tokens in providers:
-                try:
-                    kwargs = dict(
-                        model=p_model,
-                        messages=full_messages,
-                        temperature=temp,
-                        max_tokens=p_tokens,
-                        stream=True,
-                    )
-                    if p_extra:
-                        kwargs["extra_body"] = p_extra
-                    completion = p_client.chat.completions.create(**kwargs)
-                    for chunk in completion:
-                        if not chunk.choices:
-                            continue
-                        delta = chunk.choices[0].delta
-                        reasoning = getattr(delta, "reasoning_content", None)
-                        if reasoning and mode in ("think", "builder"):
-                            yield json.dumps({"type": "thinking", "text": reasoning}) + "\n"
-                        if delta.content:
-                            round_answer += delta.content
-                            yield json.dumps({"type": "answer", "text": delta.content}) + "\n"
+                for p_client, p_model, p_extra, p_tokens in providers:
+                    try:
+                        kwargs = dict(
+                            model=p_model,
+                            messages=full_messages,
+                            temperature=temp,
+                            max_tokens=p_tokens,
+                            stream=True,
+                        )
+                        if p_extra:
+                            kwargs["extra_body"] = p_extra
+                        completion = p_client.chat.completions.create(**kwargs)
+                        for chunk in completion:
+                            if not chunk.choices:
+                                continue
+                            delta = chunk.choices[0].delta
+                            reasoning = getattr(delta, "reasoning_content", None)
+                            if reasoning and mode in ("think", "builder"):
+                                yield json.dumps({"type": "thinking", "text": reasoning}) + "\n"
+                            if delta.content:
+                                round_answer += delta.content
+                                yield json.dumps({"type": "answer", "text": delta.content}) + "\n"
 
-                    if not round_answer.strip():
-                        kwargs["stream"] = False
-                        sync_resp = p_client.chat.completions.create(**kwargs)
-                        if sync_resp.choices and sync_resp.choices[0].message:
-                            txt = sync_resp.choices[0].message.content or ""
-                            if txt.strip():
-                                round_answer = txt
-                                yield json.dumps({"type": "answer", "text": txt}) + "\n"
+                        if not round_answer.strip():
+                            kwargs["stream"] = False
+                            sync_resp = p_client.chat.completions.create(**kwargs)
+                            if sync_resp.choices and sync_resp.choices[0].message:
+                                txt = sync_resp.choices[0].message.content or ""
+                                if txt.strip():
+                                    round_answer = txt
+                                    yield json.dumps({"type": "answer", "text": txt}) + "\n"
 
-                    if not round_answer.strip():
-                        raise RuntimeError(f"{p_model} returned empty content")
-                    succeeded = True
+                        if not round_answer.strip():
+                            raise RuntimeError(f"{p_model} returned empty content")
+                        succeeded = True
+                        break
+                    except Exception as pe:
+                        mark_provider_unhealthy(p_model, 120)
+                        all_errs.append(f"{p_model}: {pe}")
+                        continue
+
+                if not succeeded:
+                    yield json.dumps({"type": "error", "text": " | ".join(all_errs) or "All providers failed."}) + "\n"
+                    return
+
+                edits = re.findall(r"<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]*?)<<<END_FILE>>>", round_answer)
+                if not edits and "<<<WRITE_FILE:" in round_answer:
+                    partial = re.search(r"<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]+)$", round_answer)
+                    if partial:
+                        edits = [(partial.group(1), partial.group(2))]
+                if not edits or not req.auto_heal or mode != "builder":
                     break
-                except Exception as pe:
-                    mark_provider_unhealthy(p_model, 120)
-                    all_errs.append(f"{p_model}: {pe}")
-                    continue
 
-            if not succeeded:
-                yield json.dumps({"type": "error", "text": " | ".join(all_errs) or "All providers failed."}) + "\n"
-                return
+                entrypoint_py = None
+                any_py = None
+                html_files = []
+                for fname, content in edits:
+                    clean_name = fname.strip()
+                    workspace[clean_name] = content
+                    if clean_name.endswith(".py"):
+                        any_py = clean_name
+                        if not os.path.basename(clean_name).startswith("test_"):
+                            entrypoint_py = clean_name
+                    elif clean_name.endswith(".html"):
+                        html_files.append((clean_name, content))
 
-            edits = re.findall(r"<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]*?)<<<END_FILE>>>", round_answer)
-            if not edits and "<<<WRITE_FILE:" in round_answer:
-                partial = re.search(r"<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]+)$", round_answer)
-                if partial:
-                    edits = [(partial.group(1), partial.group(2))]
-            if not edits or not req.auto_heal or mode != "builder":
-                break
+                for hname, hcontent in html_files:
+                    yield json.dumps({
+                        "type": "artifact",
+                        "filename": os.path.basename(hname),
+                        "mime": "text/html",
+                        "size_kb": round(len(hcontent.encode("utf-8")) / 1024, 1),
+                        "b64": base64.b64encode(hcontent.encode("utf-8")).decode("ascii"),
+                    }) + "\n"
 
-            entrypoint_py = None
-            any_py = None
-            html_files = []
-            for fname, content in edits:
-                clean_name = fname.strip()
-                workspace[clean_name] = content
-                if clean_name.endswith(".py"):
-                    any_py = clean_name
-                    if not os.path.basename(clean_name).startswith("test_"):
-                        entrypoint_py = clean_name
-                elif clean_name.endswith(".html"):
-                    html_files.append((clean_name, content))
+                target_py = entrypoint_py or any_py
+                if not target_py:
+                    break
 
-            for hname, hcontent in html_files:
+                ok, report = run_python_sandbox(target_py, workspace)
                 yield json.dumps({
-                    "type": "artifact",
-                    "filename": os.path.basename(hname),
-                    "mime": "text/html",
-                    "size_kb": round(len(hcontent.encode("utf-8")) / 1024, 1),
-                    "b64": base64.b64encode(hcontent.encode("utf-8")).decode("ascii"),
+                    "type": "exec",
+                    "file": target_py,
+                    "ok": ok,
+                    "output": report.get("output", ""),
+                    "build_id": report.get("build_id", ""),
+                    "duration_ms": report.get("duration_ms", 0),
+                    "dependencies": report.get("dependencies", []),
+                    "logs": report.get("logs", []),
+                    "tests": report.get("tests", {}),
+                    "diagnosis": report.get("diagnosis"),
                 }) + "\n"
 
-            target_py = entrypoint_py or any_py
-            if not target_py:
-                break
+                if ok:
+                    for art in report.get("artifacts", []):
+                        yield json.dumps({"type": "artifact", **art}) + "\n"
+                    break
 
-            ok, report = run_python_sandbox(target_py, workspace)
-            yield json.dumps({
-                "type": "exec",
-                "file": target_py,
-                "ok": ok,
-                "output": report.get("output", ""),
-                "build_id": report.get("build_id", ""),
-                "duration_ms": report.get("duration_ms", 0),
-                "dependencies": report.get("dependencies", []),
-                "logs": report.get("logs", []),
-                "tests": report.get("tests", {}),
-                "diagnosis": report.get("diagnosis"),
-            }) + "\n"
+                if round_idx == max_rounds - 1:
+                    yield json.dumps({
+                        "type": "status",
+                        "text": f"Auto-heal reached max {max_rounds} attempts. Review the diagnosis card above.",
+                    }) + "\n"
+                    break
 
-            if ok:
-                for art in report.get("artifacts", []):
-                    yield json.dumps({"type": "artifact", **art}) + "\n"
-                break
-
-            if round_idx == max_rounds - 1:
-                yield json.dumps({
-                    "type": "status",
-                    "text": f"Auto-heal reached max {max_rounds} attempts. Review the diagnosis card above.",
-                }) + "\n"
-                break
-
-            diag_json = json.dumps(report.get("diagnosis") or {}, indent=2)
-            test_out = (report.get("tests") or {}).get("output", "")
-            convo.append({"role": "assistant", "content": round_answer})
-            convo.append(
-                {
-                    "role": "user",
-                    "content": (
-                        f"Auto-heal attempt {round_idx + 1} failed on {target_py}.\n"
-                        f"Structured Diagnosis:\n{diag_json}\n"
-                        f"Unit Test Output:\n{test_out[:1200]}\n"
-                        f"Execution Output:\n{report.get('output', '')[:1500]}\n"
-                        "Fix the exact root cause and output the complete corrected file(s) using <<<WRITE_FILE>>>."
-                    ),
-                }
-            )
+                diag_json = json.dumps(report.get("diagnosis") or {}, indent=2)
+                test_out = (report.get("tests") or {}).get("output", "")
+                convo.append({"role": "assistant", "content": round_answer})
+                convo.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Auto-heal attempt {round_idx + 1} failed on {target_py}.\n"
+                            f"Structured Diagnosis:\n{diag_json}\n"
+                            f"Unit Test Output:\n{test_out[:1200]}\n"
+                            f"Execution Output:\n{report.get('output', '')[:1500]}\n"
+                            "Fix the exact root cause and output the complete corrected file(s) using <<<WRITE_FILE>>>."
+                        ),
+                    }
+                )
+        except Exception as fatal_gen_err:
+            yield json.dumps({"type": "error", "text": f"Stream Error ({type(fatal_gen_err).__name__}): {fatal_gen_err}"}) + "\n"
 
     return StreamingResponse(
         generate(),
