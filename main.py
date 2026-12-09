@@ -918,7 +918,7 @@ async def chat(
         if mode == "think":
             chain = []
             if api_key:
-                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=25.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 4096))
+                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=25.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": False}}, 4096))
             if groq_key:
                 chain.append((get_pooled_client(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=15.0), "openai/gpt-oss-120b", None, 3000))
             if gemini_key:
@@ -949,7 +949,7 @@ async def chat(
         yield json.dumps({"type": "status", "text": f"C7 V2.1 • {mode.upper()} ({route_reason})"}) + "\n"
         workspace = dict(req.files) if mode == "builder" else {}
         history_window = 6 if is_guest else 14
-        convo = list(req.messages[-history_window:])
+        convo = [m for m in req.messages[-history_window:] if m.get("role") == "user" or str(m.get("content", "")).strip()]
 
         max_rounds = 3 if (req.auto_heal and mode == "builder" and not has_image) else 1
         temp = 0.78 if mode == "vibe" else (0.35 if mode == "builder" else 0.6)
@@ -1008,6 +1008,8 @@ async def chat(
                             yield json.dumps({"type": "answer", "text": delta.content}) + "\n"
                     if not round_answer.strip():
                         raise RuntimeError(f"{p_model} returned an empty response")
+                    if not round_answer.strip():
+                        raise RuntimeError(f"{p_model} returned empty content")
                     succeeded = True
                     break
                 except Exception as pe:

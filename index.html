@@ -741,7 +741,7 @@
   <script>
     let authToken = localStorage.getItem("c7_token") || "";
     let currentUser = JSON.parse(localStorage.getItem("c7_user") || "null");
-    let history = JSON.parse(localStorage.getItem("c7_history") || "[]");
+    let history = JSON.parse(localStorage.getItem("c7_history") || "[]").filter(m => m.role === "user" || (m.content && m.content.trim()));
     let files = JSON.parse(localStorage.getItem("c7_files") || '{"main.py":"print(\\"C7 v2.1 Ready\\")\\n"}');
     let checkpoints = JSON.parse(localStorage.getItem("swl_cp") || "[]");
     let memoryText = localStorage.getItem("c7_memory") || "";
@@ -1135,7 +1135,11 @@ window.addEventListener("error", function(e) {
 
         flushStreamFrame();
         parseAndApplyFiles(fullAnswer, true);
-        history.push({ role: "assistant", content: fullAnswer });
+        if (fullAnswer.trim()) {
+          history.push({ role: "assistant", content: fullAnswer });
+        } else {
+          bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">No text returned by model. Tap Send to retry.</p>`;
+        }
         localStorage.setItem("c7_history", JSON.stringify(history.slice(-40)));
         document.getElementById("msgCountBadge").textContent = history.length;
         if (authToken) syncAccountNow(true);
