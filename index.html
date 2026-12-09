@@ -3,817 +3,963 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#131314" />
-  <title>C7</title>
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <title>C7 — Gousu-Lab</title>
   <style>
     :root {
-      --bg: #131314;
-      --surface: #1e1f20;
-      --surface-hover: #282a2c;
-      --border: #333537;
-      --text: #e3e3e3;
-      --muted: #9aa0a6;
-      --blue: #8ab4f8;
-      --grad: linear-gradient(74deg, #4285f4 0%, #9b72cb 35%, #d96570 70%, #9b72cb 100%);
+      --bg: #0b0c0e;
+      --panel: #121417;
+      --surface: #181b20;
+      --surface-hover: #1f232a;
+      --border: #252932;
+      --border-strong: #343a46;
+      --text: #f3f4f6;
+      --text-dim: #c7ccd4;
+      --muted: #7d8592;
+      --accent: #f3f4f6;
+      --accent-ink: #0b0c0e;
+      --blue: #3b82f6;
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: Roboto, -apple-system, BlinkMacSystemFont, sans-serif; }
-    body { background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
 
-    header { height: 56px; padding: 0 14px; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
-    .hdr-left { display: flex; align-items: center; gap: 10px; }
-    .icon-circle { width: 40px; height: 40px; border-radius: 50%; border: none; background: transparent; color: var(--text); font-size: 20px; cursor: pointer; }
-    .icon-circle:active { background: var(--surface); }
-    .model-pill { display: flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 500; cursor: pointer; }
-    .model-pill span { font-size: 11px; color: var(--muted); background: var(--surface); padding: 2px 7px; border-radius: 6px; font-weight: 600; }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      height: 100dvh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14.5px;
+      line-height: 1.55;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
 
-    .model-menu { position: fixed; top: 58px; left: 14px; width: 265px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 8px; display: none; flex-direction: column; gap: 4px; z-index: 55; box-shadow: 0 12px 30px rgba(0,0,0,0.55); }
-    .model-menu.open { display: flex; }
-    .m-opt { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; border: none; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
-    .m-opt:hover, .m-opt.active { background: var(--surface-hover); }
-    .m-opt-top { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; font-weight: 600; }
-    .m-opt-sub { font-size: 11.5px; color: var(--muted); }
-    .account-btn { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12.5px; font-weight: 500; cursor: pointer; }
-    .avatar-dot { width: 24px; height: 24px; border-radius: 50%; background: var(--grad); color: #fff; font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center; }
+    /* --- TOP BAR --- */
+    .topbar {
+      height: 50px;
+      padding: 0 12px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      position: relative;
+      z-index: 20;
+    }
+    .top-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .icon-btn {
+      width: 34px; height: 34px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; font-size: 15px; flex-shrink: 0;
+    }
+    .icon-btn:active { background: var(--surface-hover); }
+    .brand {
+      display: flex; align-items: center; gap: 6px;
+      font-weight: 700; font-size: 15px; letter-spacing: -0.02em;
+    }
+    .brand-tag {
+      font-family: var(--mono); font-size: 10.5px; font-weight: 500;
+      color: var(--muted); background: var(--surface);
+      border: 1px solid var(--border); padding: 1px 6px; border-radius: 5px;
+    }
 
-    /* SIDEBAR & MULTI-CHAT LIST */
-    .scrim { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; z-index: 40; }
-    .scrim.open { display: block; }
-    .sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: 280px; max-width: 84vw; background: #1a1b1c; border-right: 1px solid var(--border); transform: translateX(-100%); transition: transform 0.22s ease; display: flex; flex-direction: column; padding: 14px; gap: 6px; z-index: 50; }
-    .sidebar.open { transform: translateX(0); }
-    .new-chat-btn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 14px; border-radius: 99px; border: none; background: var(--surface-hover); color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer; margin-bottom: 4px; }
-    .nav-item { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 10px 14px; border-radius: 99px; border: none; background: transparent; color: var(--text); font-size: 13.5px; cursor: pointer; text-align: left; }
-    .nav-item.active, .nav-item:hover { background: var(--surface-hover); }
-    .nav-badge { font-size: 11px; color: var(--muted); background: var(--bg); padding: 2px 8px; border-radius: 99px; }
+    .mode-pills {
+      display: flex; align-items: center;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .mode-pills::-webkit-scrollbar { display: none; }
+    .mode-pill {
+      border: none; background: transparent; color: var(--muted);
+      font-family: var(--sans); font-size: 11.5px; font-weight: 500;
+      padding: 4px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+    }
+    .mode-pill.active {
+      background: var(--surface-hover);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px var(--border-strong);
+    }
 
-    .chat-list-hdr { font-size: 11px; font-weight: 600; color: var(--muted); padding: 10px 12px 4px; text-transform: uppercase; letter-spacing: 0.5px; }
-    .chat-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding-right: 2px; }
-    .chat-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 9px 12px; border-radius: 12px; cursor: pointer; font-size: 13px; color: var(--muted); }
-    .chat-item:hover, .chat-item.active { background: var(--surface-hover); color: var(--text); }
-    .chat-item-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .chat-del { background: transparent; border: none; color: var(--muted); font-size: 13px; padding: 2px 5px; border-radius: 6px; cursor: pointer; }
-    .chat-del:hover { color: #f28b82; background: var(--bg); }
-    .side-footer { font-size: 11px; color: var(--muted); padding: 8px 6px 2px; border-top: 1px solid var(--border); }
+    .user-pill {
+      height: 32px; padding: 0 10px;
+      border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text-dim);
+      font-size: 12px; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 6px;
+      cursor: pointer; flex-shrink: 0; max-width: 115px;
+    }
+    .user-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+    .user-dot.online { background: var(--green); }
+    .user-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-    .view { display: none; flex: 1; flex-direction: column; overflow: hidden; position: relative; }
+    /* --- VIEWS --- */
+    .views { height: calc(100dvh - 50px); position: relative; }
+    .view { display: none; height: 100%; flex-direction: column; }
     .view.active { display: flex; }
 
-    #chat { flex: 1; overflow-y: auto; padding: 12px 16px 24px; display: flex; flex-direction: column; gap: 22px; }
-    .hero { margin: auto 0; padding: 12px 4px; display: flex; flex-direction: column; gap: 24px; }
-    .hero-title { font-size: 32px; font-weight: 500; line-height: 1.2; background: var(--grad); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
-    .hero-sub { font-size: 22px; color: #75797e; margin-top: 4px; }
-    .prompt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .prompt-card { background: var(--surface); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; cursor: pointer; }
-    .prompt-card:active { background: var(--surface-hover); }
-    .prompt-card p { font-size: 13.5px; color: var(--text); line-height: 1.35; }
-    .prompt-icon { width: 32px; height: 32px; border-radius: 50%; background: var(--bg); display: flex; align-items: center; justify-content: center; align-self: flex-end; font-size: 15px; }
+    /* --- CHAT VIEW --- */
+    .chat-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 14px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .empty-state {
+      margin: auto;
+      max-width: 440px;
+      width: 100%;
+      padding: 16px 4px;
+    }
+    .empty-kicker {
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+      text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px;
+    }
+    .empty-title {
+      font-size: 21px; font-weight: 600; letter-spacing: -0.02em;
+      color: var(--text); margin-bottom: 6px;
+    }
+    .empty-sub { font-size: 13.5px; color: var(--muted); margin-bottom: 16px; }
+    .starter-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+    .starter-btn {
+      text-align: left; padding: 11px 13px;
+      border-radius: 10px; border: 1px solid var(--border);
+      background: var(--panel); color: var(--text-dim);
+      font-size: 13px; cursor: pointer;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .starter-btn:active { background: var(--surface); border-color: var(--border-strong); }
+    .starter-arrow { color: var(--muted); font-family: var(--mono); font-size: 12px; }
 
-    .user { align-self: flex-end; max-width: 82%; background: var(--surface-hover); color: var(--text); padding: 12px 16px; border-radius: 22px 22px 6px 22px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; display: flex; flex-direction: column; gap: 8px; }
-    .user-img { max-width: 220px; max-height: 200px; border-radius: 12px; object-fit: cover; border: 1px solid var(--border); }
-    .bot-row { display: flex; align-items: flex-start; gap: 12px; width: 100%; }
-    .sparkle { width: 24px; height: 24px; flex-shrink: 0; margin-top: 2px; display: flex; align-items: center; justify-content: center; }
-    .sparkle.spinning svg { animation: spin 2s linear infinite; }
-    @keyframes spin { 100% { transform: rotate(360deg); } }
-    .bot-body { flex: 1; min-width: 0; font-size: 15px; line-height: 1.65; }
+    .msg-row { display: flex; flex-direction: column; max-width: 760px; width: 100%; margin: 0 auto; }
+    .msg-user {
+      align-self: flex-end;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 12px 12px 3px 12px;
+      max-width: 86%;
+      font-size: 14px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg-user img {
+      display: block; max-width: 210px; max-height: 180px;
+      border-radius: 8px; margin-bottom: 8px; border: 1px solid var(--border);
+    }
+    .msg-ai {
+      align-self: flex-start;
+      width: 100%;
+      color: var(--text);
+      font-size: 14.5px;
+      word-break: break-word;
+    }
+    .ai-meta {
+      display: flex; align-items: center; gap: 8px;
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .ai-badge {
+      color: var(--text-dim); background: var(--surface);
+      border: 1px solid var(--border); padding: 1px 6px; border-radius: 4px;
+    }
+    .think-box {
+      border-left: 2px solid var(--border-strong);
+      padding: 4px 10px; margin-bottom: 8px;
+      font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+      max-height: 130px; overflow-y: auto; white-space: pre-wrap;
+    }
+    .ai-body p { margin-bottom: 10px; }
+    .ai-body p:last-child { margin-bottom: 0; }
+    .ai-body ul, .ai-body ol { padding-left: 20px; margin-bottom: 10px; }
+    .ai-body li { margin-bottom: 4px; }
+    .ai-body code {
+      font-family: var(--mono); font-size: 12.5px;
+      background: var(--surface); border: 1px solid var(--border);
+      padding: 1px 5px; border-radius: 5px; color: #e2e8f0;
+    }
+    .code-wrap {
+      margin: 10px 0; border: 1px solid var(--border);
+      border-radius: 10px; overflow: hidden; background: var(--panel);
+    }
+    .code-hdr {
+      padding: 6px 11px; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+    }
+    .copy-btn {
+      border: 1px solid var(--border); background: var(--panel); color: var(--text-dim);
+      font-family: var(--mono); font-size: 10.5px; padding: 2px 8px;
+      border-radius: 5px; cursor: pointer;
+    }
+    .code-pre {
+      padding: 11px 12px; font-family: var(--mono); font-size: 12px;
+      line-height: 1.5; overflow-x: auto; white-space: pre; color: #e5e7eb;
+    }
 
-    .md p { margin-bottom: 12px; } .md p:last-child { margin-bottom: 0; }
-    .md ul, .md ol { margin: 6px 0 12px 20px; }
-    .md code { background: var(--surface); padding: 2px 6px; border-radius: 6px; font-family: monospace; font-size: 13px; color: var(--blue); }
-    .table-wrap { overflow-x: auto; margin: 12px 0; border-radius: 12px; border: 1px solid var(--border); }
-    .md table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-    .md th, .md td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; }
-    .md tr:last-child td { border-bottom: none; }
-    .md th { background: var(--surface); font-weight: 600; }
-    .code-wrap { margin: 12px 0; border-radius: 14px; overflow: hidden; background: #1e1f20; }
-    .code-header { display: flex; justify-content: space-between; padding: 8px 14px; background: #282a2c; font-size: 12px; color: var(--muted); }
-    .code-wrap pre { overflow-x: auto; padding: 14px; font-size: 13px; line-height: 1.5; }
-    .copy-code { background: transparent; color: var(--text); border: none; font-size: 12px; cursor: pointer; }
-
-    .file-card { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--surface); border-radius: 14px; padding: 11px 14px; margin: 10px 0; font-size: 13.5px; }
-    .file-card button { background: var(--blue); color: #131314; border: none; padding: 6px 14px; border-radius: 99px; font-weight: 600; font-size: 12px; cursor: pointer; }
-    .art-card { background: var(--surface); border: 1px solid var(--blue); border-radius: 14px; padding: 11px 13px; margin: 10px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    .art-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-    .art-name { font-size: 13.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .art-sub { font-size: 11.5px; color: var(--muted); }
+    /* --- ARTIFACT & EXEC CARDS --- */
+    .art-card, .exec-card {
+      margin: 10px 0; padding: 10px 12px;
+      border-radius: 10px; border: 1px solid var(--border-strong);
+      background: var(--panel);
+    }
+    .art-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .art-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--text); }
+    .art-sub { font-family: var(--mono); font-size: 11px; color: var(--muted); }
     .art-actions { display: flex; gap: 6px; flex-shrink: 0; }
-    .exec-card { background: var(--surface); border-left: 3px solid var(--blue); border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-family: monospace; font-size: 12px; }
-    .exec-card.fail { border-left-color: #f28b82; }
-    .exec-out { margin-top: 6px; white-space: pre-wrap; max-height: 130px; overflow-y: auto; color: var(--muted); }
+    .exec-card { border-left: 3px solid var(--green); }
+    .exec-card.fail { border-left-color: var(--red); }
+    .exec-hdr { font-family: var(--mono); font-size: 12px; margin-bottom: 6px; }
+    .exec-out {
+      font-family: var(--mono); font-size: 11.5px; color: var(--text-dim);
+      background: var(--bg); padding: 8px 10px; border-radius: 7px;
+      border: 1px solid var(--border); white-space: pre-wrap; max-height: 160px; overflow-y: auto;
+    }
 
-    details { background: var(--surface); border-radius: 12px; padding: 9px 14px; margin-bottom: 12px; font-size: 13px; }
-    summary { cursor: pointer; color: var(--muted); }
-    .think-text { margin-top: 8px; white-space: pre-wrap; max-height: 150px; overflow-y: auto; font-family: monospace; font-size: 12px; color: var(--muted); }
+    /* --- COMPOSER --- */
+    .composer-wrap {
+      padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+    }
+    .composer-inner {
+      max-width: 760px; margin: 0 auto;
+      background: var(--panel);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 8px 10px;
+    }
+    .img-preview-bar {
+      display: none; align-items: center; gap: 8px;
+      padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--border);
+    }
+    .img-preview-bar.show { display: flex; }
+    .img-preview-bar img { width: 42px; height: 42px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+    .composer-row { display: flex; align-items: flex-end; gap: 8px; }
+    #promptInput {
+      flex: 1; background: transparent; border: none; outline: none;
+      color: var(--text); font-family: var(--sans); font-size: 14.5px;
+      resize: none; max-height: 130px; min-height: 24px; line-height: 1.45;
+      padding: 3px 0;
+    }
+    #promptInput::placeholder { color: var(--muted); }
+    .composer-tools {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border);
+    }
+    .tool-group { display: flex; align-items: center; gap: 6px; }
+    .mini-btn {
+      height: 28px; padding: 0 9px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--surface);
+      color: var(--text-dim); font-size: 11.5px; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+    }
+    .mini-btn.on { border-color: var(--green); color: var(--green); }
+    .send-btn {
+      height: 30px; padding: 0 13px; border-radius: 7px;
+      border: none; background: var(--accent); color: var(--accent-ink);
+      font-weight: 600; font-size: 12.5px; cursor: pointer;
+    }
+    .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-    .slash-menu { display: none; position: absolute; bottom: 84px; left: 16px; right: 16px; background: var(--surface-hover); border-radius: 16px; padding: 8px; gap: 6px; flex-wrap: wrap; z-index: 20; }
-    .slash-menu.open { display: flex; }
-    .slash-chip { background: var(--surface); border: none; color: var(--text); font-size: 12.5px; padding: 7px 12px; border-radius: 99px; cursor: pointer; }
+    /* --- WORKSPACE VIEW --- */
+    .ws-toolbar {
+      padding: 8px 10px; background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+    }
+    .ws-toolbar::-webkit-scrollbar { display: none; }
+    .ws-btn {
+      height: 30px; padding: 0 10px; border-radius: 7px;
+      border: 1px solid var(--border); background: var(--surface);
+      color: var(--text); font-size: 12px; font-weight: 500;
+      white-space: nowrap; cursor: pointer; flex-shrink: 0;
+    }
+    .ws-btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+    .file-pills {
+      padding: 6px 10px; background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+    }
+    .file-pills::-webkit-scrollbar { display: none; }
+    .file-pill {
+      padding: 4px 10px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--panel);
+      color: var(--muted); font-family: var(--mono); font-size: 11.5px;
+      cursor: pointer; white-space: nowrap;
+    }
+    .file-pill.active {
+      background: var(--surface-hover); color: var(--text);
+      border-color: var(--border-strong);
+    }
+    #editor {
+      flex: 1; width: 100%; background: var(--bg); color: #e5e7eb;
+      border: none; outline: none; resize: none;
+      padding: 12px; font-family: var(--mono); font-size: 12.5px;
+      line-height: 1.55; tab-size: 4;
+    }
+    #terminal {
+      height: 175px; background: var(--panel);
+      border-top: 1px solid var(--border);
+      padding: 10px 12px; font-family: var(--mono); font-size: 11.5px;
+      color: var(--text-dim); overflow-y: auto; white-space: pre-wrap;
+    }
 
-    /* IMAGE PREVIEW BAR & COMPOSER */
-    .img-preview-bar { display: none; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 8px 12px; margin-bottom: 8px; }
-    .img-preview-bar.open { display: flex; }
-    .img-preview-bar img { width: 46px; height: 46px; border-radius: 10px; object-fit: cover; }
-    .img-preview-bar span { flex: 1; font-size: 12.5px; color: var(--muted); }
+    /* --- SECONDARY VIEWS (NODES & MEMORY) --- */
+    .panel-scroll { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; max-width: 680px; width: 100%; margin: 0 auto; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 13px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .card-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
+    .field {
+      width: 100%; padding: 9px 11px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--bg);
+      color: var(--text); font-family: var(--sans); font-size: 13.5px; outline: none;
+    }
+    .field:focus { border-color: var(--border-strong); }
 
-    .input-dock { padding: 8px 14px 12px; background: var(--bg); }
-    form#form { display: flex; align-items: center; gap: 2px; background: var(--surface); border-radius: 28px; padding: 6px 8px 6px 8px; }
-    .pill-btn { width: 34px; height: 34px; border-radius: 50%; border: none; background: transparent; color: var(--text); display: flex; align-items: center; justify-content: center; font-size: 17px; cursor: pointer; flex-shrink: 0; }
-    form#form input[type="text"] { flex: 1; background: transparent; border: none; color: var(--text); font-size: 16px; padding: 8px 6px; outline: none; min-width: 0; }
-    .send-circle { width: 38px; height: 38px; border-radius: 50%; border: none; background: var(--surface-hover); color: var(--text); font-size: 17px; cursor: pointer; flex-shrink: 0; }
-    .send-circle.ready { background: #e3e3e3; color: #131314; }
-    .send-circle.stop { background: #f28b82; color: #131314; }
-    .disclaimer { text-align: center; font-size: 11px; color: var(--muted); margin-top: 8px; }
+    /* --- DRAWER & MODALS --- */
+    .drawer-bg {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0, 0, 0, 0.65); z-index: 40;
+    }
+    .drawer-bg.open { display: block; }
+    .drawer {
+      width: 268px; height: 100%; background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 14px 12px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .drawer-hdr {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 4px 4px 10px; border-bottom: 1px solid var(--border); margin-bottom: 4px;
+    }
+    .nav-item {
+      width: 100%; text-align: left; padding: 9px 11px;
+      border-radius: 8px; border: 1px solid transparent;
+      background: transparent; color: var(--text-dim);
+      font-size: 13.5px; font-weight: 500; cursor: pointer;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .nav-item.active, .nav-item:active {
+      background: var(--surface); border-color: var(--border); color: var(--text);
+    }
+    .nav-badge {
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+      background: var(--bg); border: 1px solid var(--border);
+      padding: 1px 6px; border-radius: 5px;
+    }
 
-    .diff-file { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-bottom: 10px; }
-    .diff-hdr { background: var(--bg); padding: 8px 12px; font-family: monospace; font-size: 12px; display: flex; justify-content: space-between; }
-    .diff-pre { padding: 10px 12px; font-family: monospace; font-size: 11.5px; overflow-x: auto; white-space: pre; line-height: 1.45; }
-    .d-add { color: #81c995; }
-    .d-del { color: #f28b82; }
-    .d-hunk { color: #8ab4f8; }
-    .ws-toolbar { display: flex; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); overflow-x: auto; }
-    .ws-btn { background: var(--surface); border: none; color: var(--text); padding: 7px 13px; border-radius: 99px; font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap; }
-    .file-pills { display: flex; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--border); overflow-x: auto; }
-    .f-pill { padding: 5px 12px; border-radius: 99px; background: var(--surface); border: none; font-family: monospace; font-size: 12px; color: var(--muted); cursor: pointer; }
-    .f-pill.active { background: #394457; color: var(--blue); font-weight: 600; }
-    #editor { flex: 1; width: 100%; background: #0e0e0f; color: #e3e3e3; border: none; padding: 14px; font-family: monospace; font-size: 13.5px; resize: none; outline: none; }
-    #terminal { height: 130px; background: #18191a; border-top: 1px solid var(--border); padding: 10px 14px; font-family: monospace; font-size: 12px; color: #81c995; overflow-y: auto; white-space: pre-wrap; }
-
-    .panel-box { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
-    .card { background: var(--surface); border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-    .card input, .card select, .modal-box input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 14px; outline: none; }
-    .primary-pill { padding: 12px 16px; border-radius: 99px; border: none; background: var(--blue); color: #131314; font-weight: 600; font-size: 14px; cursor: pointer; }
-
-    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.78); display: none; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
+    .modal-bg {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0, 0, 0, 0.72); z-index: 50;
+      align-items: center; justify-content: center; padding: 14px;
+    }
     .modal-bg.open { display: flex; }
-    .modal-box { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 24px; padding: 22px; width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 14px; }
-    .modal-box textarea { width: 100%; height: 110px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px; font-size: 14px; outline: none; resize: none; }
+    .modal-box {
+      width: 100%; max-width: 440px; background: var(--panel);
+      border: 1px solid var(--border-strong); border-radius: 12px;
+      padding: 15px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .primary-pill {
+      padding: 10px 14px; border-radius: 8px; border: none;
+      background: var(--accent); color: var(--accent-ink);
+      font-weight: 600; font-size: 13px; cursor: pointer;
+    }
 
-    .auth-tabs { display: flex; background: var(--bg); padding: 4px; border-radius: 99px; border: 1px solid var(--border); }
-    .auth-tab { flex: 1; padding: 8px; border-radius: 99px; border: none; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
-    .auth-tab.active { background: var(--surface-hover); color: var(--text); }
-    .auth-err { font-size: 12.5px; color: #f28b82; min-height: 16px; }
-    .divider-line { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; }
-    .divider-line::before, .divider-line::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+    /* --- DIFF VIEWER --- */
+    .diff-file { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
+    .diff-hdr { background: var(--surface); padding: 7px 10px; font-family: var(--mono); font-size: 11.5px; display: flex; justify-content: space-between; }
+    .diff-pre { padding: 9px 10px; font-family: var(--mono); font-size: 11px; overflow-x: auto; white-space: pre; line-height: 1.45; background: var(--bg); }
+    .d-add { color: #34d399; }
+    .d-del { color: #f87171; }
+    .d-hunk { color: #60a5fa; }
   </style>
 </head>
 <body>
 
-  <header>
-    <div class="hdr-left">
-      <button type="button" class="icon-circle" onclick="toggleSidebar()">☰</button>
-      <div class="model-pill" onclick="toggleModelMenu()">C7 <span id="activeModelBadge">Vibe ▾</span></div>
-  <div class="model-menu" id="modelMenu">
-    <button type="button" class="m-opt active" id="mOptVibe" onclick="selectModel('vibe')">
-      <div class="m-opt-top"><span>✦ C7 Vibe</span><span style="color:var(--blue);font-size:11px;">Human</span></div>
-      <div class="m-opt-sub">Natural, chill, short human replies</div>
-    </button>
-    <button type="button" class="m-opt" id="mOptThink" onclick="selectModel('think')">
-      <div class="m-opt-top"><span>◈ C7 Think</span><span style="color:#c58af9;font-size:11px;">550B</span></div>
-      <div class="m-opt-sub">Deep reasoning for Physics &amp; logic</div>
-    </button>
-    <button type="button" class="m-opt" id="mOptBuilder" onclick="selectModel('builder')">
-      <div class="m-opt-top"><span>⌘ C7 Builder</span><span style="color:#81c995;font-size:11px;">Code/IoT</span></div>
-      <div class="m-opt-sub">Creates files, ESP32 &amp; runs sandbox</div>
-    </button>
-    <button type="button" class="m-opt" id="mOptLite" onclick="selectModel('lite')">
-      <div class="m-opt-top"><span>⚡ C7 Lite</span><span style="color:var(--muted);font-size:11px;">Fast</span></div>
-      <div class="m-opt-sub">Instant 1-sec replies (Guest tier)</div>
-    </button>
-  </div>
+  <!-- TOP NAVIGATION -->
+  <header class="topbar">
+    <div class="top-left">
+      <button type="button" class="icon-btn" onclick="toggleDrawer(true)" aria-label="Menu">☰</button>
+      <div class="brand">C7 <span class="brand-tag">v2.1</span></div>
+      <div class="mode-pills" id="modePills">
+        <button type="button" class="mode-pill active" data-mode="vibe" onclick="setMode('vibe')">Vibe</button>
+        <button type="button" class="mode-pill" data-mode="think" onclick="setMode('think')">Think</button>
+        <button type="button" class="mode-pill" data-mode="builder" onclick="setMode('builder')">Builder</button>
+        <button type="button" class="mode-pill" data-mode="lite" onclick="setMode('lite')">Lite</button>
+      </div>
     </div>
-    <button type="button" class="account-btn" onclick="openAuthModal()">
-      <span class="avatar-dot" id="avatarDot">✦</span>
-      <span id="roleLabel">Sign in</span>
+    <button type="button" class="user-pill" onclick="openAuthModal()">
+      <span class="user-dot" id="userDot"></span>
+      <span class="user-label" id="userLabel">Sign in</span>
     </button>
   </header>
 
-  <div class="scrim" id="scrim" onclick="toggleSidebar()"></div>
-  <aside class="sidebar" id="sidebar">
-    <button type="button" class="new-chat-btn" onclick="createNewChat()">＋ &nbsp;New chat</button>
-    <button type="button" class="nav-item active" id="navChat" onclick="switchTab('chat')"><span>✦ &nbsp;C7 Assistant</span></button>
-    <button type="button" class="nav-item" id="navCode" onclick="switchTab('code')"><span>⌘ &nbsp;Workspace Files</span><span class="nav-badge" id="fCount">1</span></button>
-    <button type="button" class="nav-item" id="navNet" onclick="switchTab('net')"><span>◈ &nbsp;ESP32 &amp; Devices</span></button>
-    <button type="button" class="nav-item" onclick="openMem()"><span>◉ &nbsp;Saved Memory</span></button>
-    <button type="button" class="nav-item" onclick="openAuthModal()"><span>👤 &nbsp;Account &amp; Sync</span></button>
-
-    <div class="chat-list-hdr">Recent Chats</div>
-    <div class="chat-list" id="chatList"></div>
-
-    <div class="side-footer">C7 • Built by Gousu-Lab</div>
-  </aside>
-
-  <div class="view active" id="viewChat">
-    <div id="chat"></div>
-    <div class="slash-menu" id="slashMenu">
-      <button type="button" class="slash-chip" onclick="useCmd('/build ')">/build app</button>
-      <button type="button" class="slash-chip" onclick="useCmd('/esp32 ')">/esp32 code</button>
-      <button type="button" class="slash-chip" onclick="useCmd('/tv ')">/tv control</button>
-      <button type="button" class="slash-chip" onclick="useCmd('/reverse ')">/reverse apk</button>
-    </div>
-    <div class="input-dock">
-      <div class="img-preview-bar" id="imgPreviewBar">
-        <img id="imgPreviewThumb" src="" alt="Preview" />
-        <span>Photo attached for C7 Vision</span>
-        <button type="button" class="ws-btn" onclick="clearPendingImage()">✕</button>
+  <main class="views">
+    <!-- 1. CHAT VIEW -->
+    <section class="view active" id="viewChat">
+      <div class="chat-scroll" id="chatBox">
+        <div class="empty-state" id="emptyState">
+          <div class="empty-kicker">Gousu-Lab • Engineering Core</div>
+          <div class="empty-title">What are we building today?</div>
+          <div class="empty-sub">Plan architecture, generate runnable code, test in an isolated sandbox, or inspect hardware &amp; binaries.</div>
+          <div class="starter-grid">
+            <button type="button" class="starter-btn" onclick="useStarter('Create a 6-slide PPT presentation on Edge AI and ESP32 robotics')">
+              <span>Generate a 6-slide PPT deck (.pptx)</span><span class="starter-arrow">→</span>
+            </button>
+            <button type="button" class="starter-btn" onclick="useStarter('Build an interactive 3D solar system with orbital speed controls')">
+              <span>Build an interactive 3D WebGL scene</span><span class="starter-arrow">→</span>
+            </button>
+            <button type="button" class="starter-btn" onclick="useStarter('Write a Python kinematics calculator with unit tests and fix any edge cases')">
+              <span>Write &amp; auto-test a Python module</span><span class="starter-arrow">→</span>
+            </button>
+          </div>
+        </div>
       </div>
-      <form id="form">
-        <label class="pill-btn" title="Photo or Circuit Vision">📷<input type="file" id="imgUp" accept="image/*" hidden onchange="attachVisionImage(event)" /></label>
-        <label class="pill-btn" title="Inspect APK / Binary">＋<input type="file" id="reUp" hidden onchange="inspectBinary(event)" /></label>
-        <button type="button" class="pill-btn" onclick="toggleSlash()" title="Quick tools">✦</button>
-        <input id="input" type="text" placeholder="Ask C7" autocomplete="off" />
-        <button id="btn" class="send-circle" type="submit">↑</button>
-      </form>
-      <div class="disclaimer">C7 can make mistakes, so double-check important info.</div>
-    </div>
+
+      <div class="composer-wrap">
+        <div class="composer-inner">
+          <div class="img-preview-bar" id="imgPreviewBar">
+            <img id="imgPreviewThumb" alt="Attachment" />
+            <span style="flex:1; font-size:12px; color:var(--text-dim);">Image attached for Vision</span>
+            <button type="button" class="ws-btn" onclick="clearImage()">Remove</button>
+          </div>
+          <div class="composer-row">
+            <textarea id="promptInput" rows="1" placeholder="Message C7..." oninput="autoGrow(this)" onkeydown="handleKey(event)"></textarea>
+          </div>
+          <div class="composer-tools">
+            <div class="tool-group">
+              <button type="button" class="mini-btn" onclick="document.getElementById('imgInput').click()">+ Photo</button>
+              <button type="button" class="mini-btn" onclick="document.getElementById('binInput').click()">Inspect APK</button>
+              <button type="button" class="mini-btn on" id="healBtn" onclick="toggleHeal()">Auto-Heal: ON</button>
+            </div>
+            <button type="button" class="send-btn" id="sendBtn" onclick="sendMessage()">Send</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. DEVELOPER WORKSPACE VIEW -->
+    <section class="view" id="viewCode">
+      <div class="ws-toolbar">
+        <button type="button" class="ws-btn primary" onclick="runCurrentFile()">▶ Build &amp; Test</button>
+        <button type="button" class="ws-btn" onclick="createNewFile()">+ File</button>
+        <button type="button" class="ws-btn" onclick="addUnitTestFile()">+ Test</button>
+        <button type="button" class="ws-btn" onclick="addRequirementsFile()">+ Deps</button>
+        <button type="button" class="ws-btn" onclick="renameCurrentFile()">Rename</button>
+        <button type="button" class="ws-btn" onclick="openDiffModal()">± Diff / Rollback</button>
+        <button type="button" class="ws-btn" onclick="openGitSyncModal()">⇄ GitHub</button>
+        <button type="button" class="ws-btn" onclick="downloadZip()">↓ Export</button>
+        <button type="button" class="ws-btn" style="color:var(--red);" onclick="deleteCurrentFile()">Delete</button>
+      </div>
+      <div class="file-pills" id="filePills"></div>
+      <textarea id="editor" spellcheck="false" oninput="saveEditorContent()"></textarea>
+      <div id="terminal">$ C7 v2.1 Isolated Sandbox Console Ready.</div>
+    </section>
+
+    <!-- 3. HARDWARE & IOT NODES VIEW -->
+    <section class="view" id="viewNet">
+      <div class="panel-scroll">
+        <div class="card">
+          <div class="card-title">Register ESP32 / Local Hardware Node</div>
+          <input class="field" id="nodeName" placeholder="Node name (e.g. Room-ESP32)" />
+          <input class="field" id="nodeUrl" placeholder="Endpoint URL (e.g. http://192.168.1.45)" />
+          <input class="field" id="nodeType" placeholder="Hardware type (e.g. ESP32-WROOM-32)" />
+          <button type="button" class="primary-pill" onclick="registerNode()">Add Hardware Node</button>
+        </div>
+        <div class="card">
+          <div class="card-title">Connected Nodes</div>
+          <div id="nodesList" style="font-size:13px; color:var(--muted);">No hardware nodes registered yet.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. MEMORY & CONTEXT VIEW -->
+    <section class="view" id="viewMem">
+      <div class="panel-scroll">
+        <div class="card">
+          <div class="card-title">Persistent Engineering Context</div>
+          <div style="font-size:12.5px; color:var(--muted);">Saved preferences, hardware pinouts, and project rules injected into C7 sessions.</div>
+          <textarea class="field" id="memoryInput" rows="8" placeholder="e.g. Prefer solder-free ESP32 wiring, FastAPI + SQLite backends, clean minimal UI..."></textarea>
+          <button type="button" class="primary-pill" onclick="saveMemory()">Save Context</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- SLIDE-OVER DRAWER -->
+  <div class="drawer-bg" id="drawerBg" onclick="if(event.target===this)toggleDrawer(false)">
+    <nav class="drawer">
+      <div class="drawer-hdr">
+        <span style="font-weight:700; font-size:14px;">C7 Navigation</span>
+        <button type="button" class="ws-btn" onclick="toggleDrawer(false)">✕</button>
+      </div>
+      <button type="button" class="nav-item active" id="navChat" onclick="switchView('viewChat','navChat')">
+        <span>Chat</span><span class="nav-badge" id="msgCountBadge">0</span>
+      </button>
+      <button type="button" class="nav-item" id="navCode" onclick="switchView('viewCode','navCode')">
+        <span>Workspace</span><span class="nav-badge" id="fileCountBadge">1</span>
+      </button>
+      <button type="button" class="nav-item" id="navNet" onclick="switchView('viewNet','navNet')">
+        <span>Hardware Nodes</span>
+      </button>
+      <button type="button" class="nav-item" id="navMem" onclick="switchView('viewMem','navMem')">
+        <span>Context Memory</span>
+      </button>
+      <div style="margin-top:auto; padding-top:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:6px;">
+        <button type="button" class="nav-item" onclick="newChat()"><span>+ Clear Thread</span></button>
+        <button type="button" class="nav-item" onclick="toggleDrawer(false); openAuthModal();"><span>Account &amp; Sync</span></button>
+      </div>
+    </nav>
   </div>
 
-  <div class="view" id="viewCode">
-    <div class="ws-toolbar">
-      <button type="button" class="ws-btn" style="background:var(--blue); color:#131314;" onclick="runCurrentFile()">▶ Build &amp; Test</button>
-      <button type="button" class="ws-btn" onclick="createNewFile()">+ File</button>
-      <button type="button" class="ws-btn" onclick="addUnitTestFile()">+ Test</button>
-      <button type="button" class="ws-btn" onclick="addRequirementsFile()">+ Deps</button>
-      <button type="button" class="ws-btn" onclick="renameCurrentFile()">Rename</button>
-      <button type="button" class="ws-btn" onclick="openDiffModal()">± Diff / Rollback</button>
-      <button type="button" class="ws-btn" onclick="openGitSyncModal()">⇄ GitHub</button>
-      <button type="button" class="ws-btn" onclick="downloadZip()">↓ Export</button>
-      <button type="button" class="ws-btn" style="color:#f28b82;" onclick="deleteCurrentFile()">Delete</button>
-    </div>
-    <div class="file-pills" id="filePills"></div>
-    <textarea id="editor" spellcheck="false" oninput="saveEditorContent()"></textarea>
-    <div id="terminal">$ C7 Isolated Build &amp; Test Console Ready.</div>
-  </div>
-
-  <div class="view" id="viewNet">
-    <div class="panel-box">
-      <div class="card">
-        <div style="font-weight:600; font-size:15px;">ESP32 &amp; Smart TV Nodes</div>
-        <select id="nodeType">
-          <option value="ESP32 Hub">ESP32 Hub (IR + Relay Master)</option>
-          <option value="Fire TV">Fire TV (ADB Bridge)</option>
-          <option value="Smart TV">Smart TV (IR / IP)</option>
-        </select>
-        <input type="text" id="nodeName" placeholder="Device Name (e.g. Room-ESP32)" />
-        <input type="text" id="nodeIp" placeholder="IP or Tunnel URL" />
-        <button type="button" class="primary-pill" onclick="addNode()">Connect Device</button>
-        <div id="nodeList" style="display:flex; flex-direction:column; gap:8px;"></div>
-        <button type="button" class="ws-btn" style="text-align:center;" onclick="generateEsp32Hub()">Generate ESP32 Firmware</button>
-      </div>
-      <div class="card">
-        <div style="font-weight:600; font-size:15px;">Import GitHub Repository</div>
-        <input type="text" id="repoUrl" placeholder="https://github.com/user/repo" />
-        <button type="button" class="primary-pill" onclick="cloneRepo()">Clone into Workspace</button>
-        <div id="cloneStatus" style="font-size:12px; font-family:monospace; color:var(--muted);"></div>
-      </div>
-    </div>
-  </div>
-
-  <div class="modal-bg" id="memModal">
+  <!-- AUTH MODAL -->
+  <div class="modal-bg" id="authModal" onclick="if(event.target===this)this.classList.remove('open')">
     <div class="modal-box">
-      <div style="font-weight:600; font-size:16px;">Saved Memory</div>
-      <textarea id="memInput" placeholder="Store ESP32 pinouts or coding preferences..."></textarea>
-      <div style="display:flex; justify-content:flex-end; gap:8px;">
-        <button type="button" class="ws-btn" onclick="document.getElementById('memModal').classList.remove('open')">Cancel</button>
-        <button type="button" class="primary-pill" onclick="saveMem()">Save</button>
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong>C7 Account &amp; Cloud Sync</strong>
+        <button type="button" class="ws-btn" onclick="document.getElementById('authModal').classList.remove('open')">✕</button>
       </div>
+      <div id="authSignedOut">
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <input class="field" id="authName" placeholder="Display name" />
+          <input class="field" id="authEmail" type="email" placeholder="Gmail address" />
+          <button type="button" class="primary-pill" onclick="sendOtp()">Send 6-Digit OTP</button>
+          <input class="field" id="authOtp" placeholder="Enter 6-digit OTP" maxlength="6" />
+          <button type="button" class="ws-btn" style="padding:10px; text-align:center;" onclick="verifyOtp()">Verify &amp; Sign In</button>
+        </div>
+      </div>
+      <div id="authSignedIn" style="display:none; flex-direction:column; gap:8px;">
+        <div id="authUserInfo" style="font-size:13px; color:var(--text-dim);"></div>
+        <button type="button" class="ws-btn" style="padding:10px;" onclick="syncAccountNow(false)">Sync Workspace &amp; History Now</button>
+        <button type="button" class="ws-btn" style="padding:10px; color:var(--red);" onclick="signOut()">Sign Out</button>
+      </div>
+      <div id="authStatus" style="font-family:var(--mono); font-size:11.5px; color:var(--muted);"></div>
     </div>
   </div>
 
-  <div class="modal-bg" id="diffModal">
+  <!-- DIFF & ROLLBACK MODAL -->
+  <div class="modal-bg" id="diffModal" onclick="if(event.target===this)this.classList.remove('open')">
     <div class="modal-box" style="max-width:94vw; max-height:84dvh;">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <strong id="diffSummaryTitle">Git Diff &amp; Rollback</strong>
         <button type="button" class="ws-btn" onclick="document.getElementById('diffModal').classList.remove('open')">Close</button>
       </div>
       <div style="display:flex; gap:8px; align-items:center;">
-        <select id="snapshotSelect" onchange="renderSelectedDiff()" style="flex:1; padding:9px 12px; border-radius:10px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:12.5px;"></select>
-        <button type="button" class="primary-pill" style="padding:9px 14px; font-size:12.5px;" onclick="rollbackToSelected()">↺ Rollback</button>
+        <select id="snapshotSelect" onchange="renderSelectedDiff()" class="field" style="flex:1;"></select>
+        <button type="button" class="primary-pill" onclick="rollbackToSelected()">↺ Rollback</button>
       </div>
       <div id="diffContainer" style="flex:1; overflow-y:auto; max-height:56dvh;"></div>
     </div>
   </div>
 
-  <div class="modal-bg" id="gitSyncModal">
+  <!-- GITHUB SYNC MODAL -->
+  <div class="modal-bg" id="gitSyncModal" onclick="if(event.target===this)this.classList.remove('open')">
     <div class="modal-box">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <strong>GitHub Repository Sync</strong>
         <button type="button" class="ws-btn" onclick="document.getElementById('gitSyncModal').classList.remove('open')">✕</button>
       </div>
-      <input type="text" id="ghRepoInput" placeholder="owner/repo or https://github.com/owner/repo" />
-      <input type="text" id="ghBranchInput" value="main" placeholder="Branch (e.g. main)" />
-      <input type="password" id="ghTokenInput" placeholder="GitHub Token (ghp_... for private pull &amp; push)" />
-      <input type="text" id="ghCommitMsg" placeholder="Commit message (for Push)" />
+      <input class="field" id="ghRepoInput" placeholder="owner/repo or https://github.com/owner/repo" />
+      <input class="field" id="ghBranchInput" value="main" placeholder="Branch (e.g. main)" />
+      <input class="field" id="ghTokenInput" type="password" placeholder="GitHub Token (ghp_... for private pull &amp; push)" />
+      <input class="field" id="ghCommitMsg" placeholder="Commit message (for Push)" />
       <div style="display:flex; gap:8px;">
-        <button type="button" class="ws-btn" style="flex:1; text-align:center; padding:11px;" onclick="pullFromGitHub()">↓ Pull Repo</button>
+        <button type="button" class="ws-btn" style="flex:1; text-align:center; height:36px;" onclick="pullFromGitHub()">↓ Pull Repo</button>
         <button type="button" class="primary-pill" style="flex:1;" onclick="pushToGitHub()">↑ Push Commit</button>
       </div>
-      <div id="ghSyncStatus" style="font-size:12px; font-family:monospace; color:var(--muted); white-space:pre-wrap;"></div>
+      <div id="ghSyncStatus" style="font-size:11.5px; font-family:var(--mono); color:var(--muted); white-space:pre-wrap;"></div>
     </div>
   </div>
 
+  <!-- LIVE HTML / 3D PREVIEW MODAL -->
   <div class="modal-bg" id="previewModal">
-    <div class="modal-box" style="max-width:95vw; height:82dvh;">
+    <div class="modal-box" style="max-width:96vw; height:86dvh; padding:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong>Live Preview</strong>
+        <strong style="font-size:13px;">Live Sandbox Preview</strong>
         <button type="button" class="ws-btn" onclick="document.getElementById('previewModal').classList.remove('open')">Close</button>
       </div>
-      <iframe id="previewFrame" style="flex:1; width:100%; border:none; border-radius:12px; background:#fff;"></iframe>
+      <iframe id="previewFrame" sandbox="allow-scripts allow-forms allow-modals" style="flex:1; width:100%; border:1px solid var(--border); border-radius:8px; background:#fff;"></iframe>
     </div>
   </div>
 
-  <div class="modal-bg" id="authModal">
-    <div class="modal-box">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span class="avatar-dot">✦</span>
-          <strong style="font-size:17px;">C7 Secure Sign In</strong>
-        </div>
-        <button type="button" class="ws-btn" onclick="closeAuthModal()">✕</button>
-      </div>
-
-      <div id="loggedInBox" style="display:none; flex-direction:column; gap:12px;">
-        <div style="background:var(--bg); padding:14px; border-radius:14px; border:1px solid var(--border);">
-          <div id="profName" style="font-weight:600; font-size:16px;"></div>
-          <div id="profEmail" style="font-size:12.5px; color:var(--muted); margin-top:2px;"></div>
-          <div id="profRole" style="font-size:11px; color:var(--blue); margin-top:6px; text-transform:uppercase; font-weight:700;"></div>
-        </div>
-        <button type="button" class="primary-pill" onclick="syncAccountNow(false)">↻ Sync Chats &amp; Files Now</button>
-        <button type="button" class="ws-btn" style="text-align:center; color:#f28b82;" onclick="logoutUser()">Log out</button>
-      </div>
-
-      <div id="authFormsBox" style="display:flex; flex-direction:column; gap:12px;">
-        <div style="font-size:12px; color:var(--muted); line-height:1.4;">
-          Sign in with <strong>Gmail OTP</strong> for Photo Vision, full Nemotron reasoning &amp; encrypted multi-chat sync.
-        </div>
-        <div class="auth-tabs">
-          <button type="button" class="auth-tab active" id="tabOtp" onclick="setAuthMode('otp')">Gmail OTP</button>
-          <button type="button" class="auth-tab" id="tabPin" onclick="setAuthMode('pin')">Owner PIN</button>
-        </div>
-
-        <div id="otpStep1" style="display:flex; flex-direction:column; gap:10px;">
-          <input type="text" id="otpName" placeholder="Your name (for new accounts)" />
-          <input type="email" id="otpEmail" placeholder="Enter your Gmail address" />
-          <button type="button" class="primary-pill" id="sendOtpBtn" onclick="sendOtpCode()">Send 6-Digit OTP</button>
-        </div>
-
-        <div id="otpStep2" style="display:none; flex-direction:column; gap:10px;">
-          <div id="otpSentHint" style="font-size:12.5px; color:var(--blue);"></div>
-          <input type="text" id="otpCodeInput" inputmode="numeric" maxlength="6" placeholder="000000" style="text-align:center; letter-spacing:6px; font-size:20px; font-weight:700;" />
-          <button type="button" class="primary-pill" id="verifyOtpBtn" onclick="verifyOtpCode()">Verify &amp; Sign In</button>
-          <button type="button" class="ws-btn" style="text-align:center;" onclick="resetOtpStep()">← Change Gmail / Resend</button>
-        </div>
-
-        <div id="pinFields" style="display:none; flex-direction:column; gap:10px;">
-          <input type="password" id="pinInput" placeholder="Enter Gousu-Lab Owner PIN" />
-          <button type="button" class="primary-pill" onclick="savePin()">Unlock Owner Mode</button>
-        </div>
-
-        <div class="auth-err" id="authError"></div>
-        <div class="divider-line">OR</div>
-        <button type="button" class="ws-btn" style="text-align:center; padding:10px;" onclick="enterAsGuest()">Continue as Guest (Lite)</button>
-      </div>
-    </div>
-  </div>
+  <input type="file" id="imgInput" accept="image/*" style="display:none" onchange="handleImageUpload(event)" />
+  <input type="file" id="binInput" style="display:none" onchange="handleBinaryInspect(event)" />
 
   <script>
-    const SPARKLE_SVG = '<svg width="22" height="22" viewBox="0 0 28 28" fill="none"><path d="M14 2C14 9.5 18.5 14 26 14C18.5 14 14 18.5 14 26C14 18.5 9.5 14 2 14C9.5 14 14 9.5 14 2Z" fill="#8ab4f8"/></svg>';
-
-    let files = JSON.parse(localStorage.getItem("swl_files") || "null") || { "main.py": 'print("C7 Ready")\n' };
-    let checkpoints = JSON.parse(localStorage.getItem("swl_cp") || "[]");
-    let activeFile = Object.keys(files)[0];
-
-    // Multi-chat sessions store
-    let sessions = JSON.parse(localStorage.getItem("c7_sessions") || "null");
-    if (!sessions || !Array.isArray(sessions) || sessions.length === 0) {
-      const legacyHist = JSON.parse(localStorage.getItem("swl_hist") || "[]");
-      const firstId = "chat_" + Date.now();
-      const firstTitle = legacyHist.length ? (legacyHist[0].content || "Previous Chat").slice(0, 32) : "New Chat";
-      sessions = [{ id: firstId, title: firstTitle, updatedAt: Date.now(), messages: legacyHist }];
-    }
-    let activeSessionId = localStorage.getItem("c7_active_session") || sessions[0].id;
-    if (!sessions.some(s => s.id === activeSessionId)) activeSessionId = sessions[0].id;
-
-    let currentUser = JSON.parse(localStorage.getItem("c7_user") || "null");
     let authToken = localStorage.getItem("c7_token") || "";
-    let cachedNodes = {};
-    let abortCtrl = null;
+    let currentUser = JSON.parse(localStorage.getItem("c7_user") || "null");
+    let history = JSON.parse(localStorage.getItem("c7_history") || "[]");
+    let files = JSON.parse(localStorage.getItem("c7_files") || '{"main.py":"print(\\"C7 v2.1 Ready\\")\\n"}');
+    let checkpoints = JSON.parse(localStorage.getItem("swl_cp") || "[]");
+    let memoryText = localStorage.getItem("c7_memory") || "";
+    let activeFile = Object.keys(files)[0] || "main.py";
+    let modelMode = localStorage.getItem("c7_mode") || "vibe";
+    let autoHeal = true;
     let pendingImageB64 = "";
-    let selectedModel = localStorage.getItem("c7_model") || "vibe";
-    const MODEL_LABELS = { vibe: "Vibe ▾", think: "Think ▾", builder: "Builder ▾", lite: "Lite ▾" };
+    let lastBuildReport = null;
 
-    function toggleModelMenu() {
-      document.getElementById("modelMenu").classList.toggle("open");
-    }
-
-    function selectModel(m) {
-      const isGuest = !(currentUser && authToken) && (localStorage.getItem("swl_pin") || "guest") === "guest";
-      if (isGuest && m !== "lite") {
-        document.getElementById("modelMenu").classList.remove("open");
-        openAuthModal();
-        document.getElementById("authError").textContent = "Sign in with Gmail OTP to unlock Vibe, Think & Builder models.";
-        return;
-      }
-      selectedModel = m;
-      localStorage.setItem("c7_model", m);
-      document.getElementById("activeModelBadge").textContent = MODEL_LABELS[m] || "Vibe ▾";
-      ["vibe", "think", "builder", "lite"].forEach(id => {
-        const el = document.getElementById("mOpt" + id[0].toUpperCase() + id.slice(1));
-        if (el) el.classList.toggle("active", id === m);
-      });
-      document.getElementById("modelMenu").classList.remove("open");
-    }
-
-    document.addEventListener("click", (ev) => {
-      const menu = document.getElementById("modelMenu");
-      if (menu && menu.classList.contains("open") && !ev.target.closest(".model-pill") && !ev.target.closest("#modelMenu")) {
-        menu.classList.remove("open");
-      }
-    });
-
-    const chatEl = document.getElementById("chat");
+    const chatBox = document.getElementById("chatBox");
+    const emptyState = document.getElementById("emptyState");
     const editor = document.getElementById("editor");
     const terminal = document.getElementById("terminal");
-    const inputEl = document.getElementById("input");
-    const sendBtn = document.getElementById("btn");
 
-    function getActiveSession() {
-      let s = sessions.find(x => x.id === activeSessionId);
-      if (!s) {
-        s = { id: "chat_" + Date.now(), title: "New Chat", updatedAt: Date.now(), messages: [] };
-        sessions.unshift(s);
-        activeSessionId = s.id;
-      }
-      return s;
+    function initApp() {
+      document.getElementById("memoryInput").value = memoryText;
+      setMode(modelMode);
+      updateAuthUI();
+      renderChat();
+      renderWorkspace();
+      if (authToken) refreshSession();
     }
 
-    function persistSessions() {
-      if (sessions.length > 25) sessions = sessions.slice(0, 25);
-      localStorage.setItem("c7_sessions", JSON.stringify(sessions));
-      localStorage.setItem("c7_active_session", activeSessionId);
-      renderSessionList();
+    function toggleDrawer(open) {
+      document.getElementById("drawerBg").classList.toggle("open", open);
     }
 
-    function renderSessionList() {
-      const box = document.getElementById("chatList");
-      if (!box) return;
-      box.innerHTML = "";
-      sessions.forEach(s => {
-        const item = document.createElement("div");
-        item.className = "chat-item" + (s.id === activeSessionId ? " active" : "");
-        const title = document.createElement("span");
-        title.className = "chat-item-title";
-        title.textContent = s.title || "New Chat";
-        title.onclick = () => {
-          activeSessionId = s.id;
-          persistSessions();
-          switchTab("chat");
-          renderChat();
-        };
-        const del = document.createElement("button");
-        del.type = "button";
-        del.className = "chat-del";
-        del.textContent = "✕";
-        del.onclick = (ev) => {
-          ev.stopPropagation();
-          deleteSession(s.id);
-        };
-        item.appendChild(title);
-        item.appendChild(del);
-        box.appendChild(item);
+    function switchView(viewId, navId) {
+      document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+      document.getElementById(viewId).classList.add("active");
+      document.querySelectorAll(".nav-item").forEach(n => n.classList.remove("active"));
+      if (navId) document.getElementById(navId).classList.add("active");
+      toggleDrawer(false);
+      if (viewId === "viewCode") renderWorkspace();
+      if (viewId === "viewNet") loadNodes();
+    }
+
+    function setMode(m) {
+      modelMode = m;
+      localStorage.setItem("c7_mode", m);
+      document.querySelectorAll(".mode-pill").forEach(p => {
+        p.classList.toggle("active", p.dataset.mode === m);
       });
     }
 
-    function createNewChat() {
-      const existingEmpty = sessions.find(s => s.messages.length === 0);
-      if (existingEmpty) {
-        activeSessionId = existingEmpty.id;
-      } else {
-        const s = { id: "chat_" + Date.now(), title: "New Chat", updatedAt: Date.now(), messages: [] };
-        sessions.unshift(s);
-        activeSessionId = s.id;
-      }
-      persistSessions();
-      switchTab("chat");
-      renderChat();
+    function toggleHeal() {
+      autoHeal = !autoHeal;
+      const btn = document.getElementById("healBtn");
+      btn.textContent = "Auto-Heal: " + (autoHeal ? "ON" : "OFF");
+      btn.classList.toggle("on", autoHeal);
     }
 
-    function deleteSession(id) {
-      sessions = sessions.filter(s => s.id !== id);
-      if (sessions.length === 0) {
-        sessions = [{ id: "chat_" + Date.now(), title: "New Chat", updatedAt: Date.now(), messages: [] }];
-      }
-      if (activeSessionId === id) activeSessionId = sessions[0].id;
-      persistSessions();
-      syncAccountNow(true);
-      renderChat();
+    function autoGrow(el) {
+      el.style.height = "auto";
+      el.style.height = Math.min(el.scrollHeight, 130) + "px";
     }
 
-    // Photo & Circuit Vision attachment + compression
-    function attachVisionImage(e) {
+    function handleKey(e) {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    }
+
+    function useStarter(txt) {
+      const inp = document.getElementById("promptInput");
+      inp.value = txt;
+      sendMessage();
+    }
+
+    function handleImageUpload(e) {
       const file = e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = (ev) => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          const maxDim = 768;
-          let w = img.width, h = img.height;
-          if (w > maxDim || h > maxDim) {
-            if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
-            else { w = Math.round(w * maxDim / h); h = maxDim; }
-          }
-          canvas.width = w;
-          canvas.height = h;
-          canvas.getContext("2d").drawImage(img, 0, 0, w, h);
-          pendingImageB64 = canvas.toDataURL("image/jpeg", 0.72);
-          document.getElementById("imgPreviewThumb").src = pendingImageB64;
-          document.getElementById("imgPreviewBar").classList.add("open");
-          sendBtn.classList.add("ready");
-          if (!inputEl.value.trim()) inputEl.placeholder = "Ask about this photo or circuit...";
-        };
-        img.src = ev.target.result;
+      reader.onload = () => {
+        pendingImageB64 = reader.result;
+        document.getElementById("imgPreviewThumb").src = pendingImageB64;
+        document.getElementById("imgPreviewBar").classList.add("show");
       };
       reader.readAsDataURL(file);
       e.target.value = "";
     }
 
-    function clearPendingImage() {
+    function clearImage() {
       pendingImageB64 = "";
-      document.getElementById("imgPreviewBar").classList.remove("open");
-      document.getElementById("imgPreviewThumb").src = "";
-      inputEl.placeholder = "Ask C7";
-      sendBtn.classList.toggle("ready", inputEl.value.trim().length > 0);
+      document.getElementById("imgPreviewBar").classList.remove("show");
     }
 
-    function safeHtml(mdText) {
-      const parsed = (typeof marked !== "undefined") ? marked.parse(mdText || "") : (mdText || "");
-      return (typeof DOMPurify !== "undefined") ? DOMPurify.sanitize(parsed) : parsed;
+    async function handleBinaryInspect(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/reverse-inspect", { method: "POST", body: fd });
+      const data = await res.json();
+      saveCheckpoint("Inspected " + file.name);
+      files[data.filename] = data.report;
+      activeFile = data.filename;
+      syncFiles();
+      switchView("viewCode", "navCode");
+      e.target.value = "";
     }
 
-    function toggleSidebar() {
-      document.getElementById("sidebar").classList.toggle("open");
-      document.getElementById("scrim").classList.toggle("open");
+    function formatMarkdown(text) {
+      const cleanText = text.replace(/<<<WRITE_FILE:[\s\S]*?<<<END_FILE>>>/g, "").trim();
+      const parts = cleanText.split(/(```[\s\S]*?```)/g);
+      return parts.map(part => {
+        if (part.startsWith("```") && part.endsWith("```")) {
+          const lines = part.slice(3, -3).split("\n");
+          const lang = (lines[0] || "code").trim() || "code";
+          const body = lines.slice(1).join("\n");
+          const esc = body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          return `<div class="code-wrap"><div class="code-hdr"><span>${lang}</span><button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button></div><pre class="code-pre">${esc}</pre></div>`;
+        }
+        let html = part
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+          .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+          .replace(/`([^`]+)`/g, "<code>$1</code>");
+        return html.split("\n\n").map(p => `<p>${p.replace(/\n/g, "<br>")}</p>`).join("");
+      }).join("");
     }
 
-    function toggleSlash() {
-      document.getElementById("slashMenu").classList.toggle("open");
+    function copyCode(btn) {
+      const pre = btn.closest(".code-wrap").querySelector(".code-pre");
+      navigator.clipboard.writeText(pre.textContent);
+      btn.textContent = "Copied";
+      setTimeout(() => btn.textContent = "Copy", 1400);
     }
 
-    inputEl.addEventListener("input", () => {
-      sendBtn.classList.toggle("ready", (inputEl.value.trim().length > 0 || !!pendingImageB64) && !abortCtrl);
-      if (inputEl.value === "/") document.getElementById("slashMenu").classList.add("open");
-      else if (!inputEl.value.startsWith("/")) document.getElementById("slashMenu").classList.remove("open");
-    });
-
-    function setAuthMode(mode) {
-      document.getElementById("authError").textContent = "";
-      document.getElementById("tabOtp").classList.toggle("active", mode === "otp");
-      document.getElementById("tabPin").classList.toggle("active", mode === "pin");
-      document.getElementById("otpStep1").style.display = mode === "otp" ? "flex" : "none";
-      document.getElementById("otpStep2").style.display = "none";
-      document.getElementById("pinFields").style.display = mode === "pin" ? "flex" : "none";
+    function renderChat() {
+      document.getElementById("msgCountBadge").textContent = history.length;
+      if (!history.length) {
+        chatBox.innerHTML = "";
+        chatBox.appendChild(emptyState);
+        emptyState.style.display = "block";
+        return;
+      }
+      emptyState.style.display = "none";
+      chatBox.innerHTML = "";
+      history.forEach(m => {
+        const row = document.createElement("div");
+        row.className = "msg-row";
+        if (m.role === "user") {
+          const b = document.createElement("div");
+          b.className = "msg-user";
+          if (m.image) {
+            const im = document.createElement("img");
+            im.src = m.image;
+            b.appendChild(im);
+          }
+          const span = document.createElement("div");
+          span.textContent = m.content;
+          b.appendChild(span);
+          row.appendChild(b);
+        } else {
+          const ai = document.createElement("div");
+          ai.className = "msg-ai";
+          ai.innerHTML = `<div class="ai-meta"><span class="ai-badge">C7</span></div><div class="ai-body">${formatMarkdown(m.content)}</div>`;
+          row.appendChild(ai);
+        }
+        chatBox.appendChild(row);
+      });
+      chatBox.scrollTop = chatBox.scrollHeight;
     }
 
-    function resetOtpStep() {
-      document.getElementById("authError").textContent = "";
-      document.getElementById("otpStep1").style.display = "flex";
-      document.getElementById("otpStep2").style.display = "none";
-    }
-
-    function updateAccountUI() {
-      const dot = document.getElementById("avatarDot");
-      const lbl = document.getElementById("roleLabel");
-      const pin = localStorage.getItem("swl_pin") || "";
-      if (currentUser && authToken) {
-        const first = (currentUser.name || "U").split(" ")[0];
-        dot.textContent = first[0].toUpperCase();
-        lbl.textContent = first;
-      } else if (pin && pin !== "guest") {
-        dot.textContent = "👑";
-        lbl.textContent = "Owner";
-      } else if (pin === "guest") {
-        dot.textContent = "✦";
-        lbl.textContent = "Guest • Lite";
-        selectedModel = "lite";
-      } else {
-        dot.textContent = "✦";
-        lbl.textContent = "Sign in";
+    function parseAndApplyFiles(rawText, commitToDisk) {
+      const regex = /<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]*?)<<<END_FILE>>>/g;
+      let match;
+      const written = [];
+      while ((match = regex.exec(rawText)) !== null) {
+        const fname = match[1].trim();
+        files[fname] = match[2];
+        activeFile = fname;
+        written.push(fname);
+      }
+      if (written.length > 0) {
+        if (commitToDisk) {
+          saveCheckpoint("AI updated " + written.join(", "));
+          syncFiles();
+        }
+        renderWorkspace();
       }
     }
 
-    function openAuthModal() {
-      document.getElementById("sidebar").classList.remove("open");
-      document.getElementById("scrim").classList.remove("open");
-      document.getElementById("authError").textContent = "";
-      if (currentUser && authToken) {
-        document.getElementById("loggedInBox").style.display = "flex";
-        document.getElementById("authFormsBox").style.display = "none";
-        document.getElementById("profName").textContent = currentUser.name;
-        document.getElementById("profEmail").textContent = currentUser.email;
-        document.getElementById("profRole").textContent = (currentUser.role || "member") + " • full power + encrypted sync";
-      } else {
-        document.getElementById("loggedInBox").style.display = "none";
-        document.getElementById("authFormsBox").style.display = "flex";
-        setAuthMode("otp");
+    function appendArtifactCard(container, item) {
+      const div = document.createElement("div");
+      div.className = "art-card";
+      const isHtml = (item.filename || "").endsWith(".html");
+      div.innerHTML =
+        `<div><div class="art-name">${item.filename}</div><div class="art-sub">${item.size_kb || 0} KB • Ready</div></div>` +
+        `<div class="art-actions"></div>`;
+      const actions = div.querySelector(".art-actions");
+
+      if (isHtml) {
+        const prevBtn = document.createElement("button");
+        prevBtn.type = "button";
+        prevBtn.className = "ws-btn primary";
+        prevBtn.textContent = "▶ Preview";
+        prevBtn.onclick = () => {
+          const decoded = decodeURIComponent(escape(atob(item.b64)));
+          document.getElementById("previewFrame").srcdoc = decoded;
+          document.getElementById("previewModal").classList.add("open");
+        };
+        actions.appendChild(prevBtn);
       }
-      document.getElementById("authModal").classList.add("open");
+
+      const dlBtn = document.createElement("button");
+      dlBtn.type = "button";
+      dlBtn.className = isHtml ? "ws-btn" : "ws-btn primary";
+      dlBtn.textContent = "↓ Download";
+      dlBtn.onclick = () => {
+        const bin = atob(item.b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const blob = new Blob([bytes], { type: item.mime || "application/octet-stream" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = item.filename || "C7-output";
+        a.click();
+      };
+      actions.appendChild(dlBtn);
+      container.appendChild(div);
     }
 
-    function closeAuthModal() {
-      document.getElementById("authModal").classList.remove("open");
+    function appendExecCard(container, item) {
+      const div = document.createElement("div");
+      div.className = "exec-card" + (item.ok ? "" : " fail");
+      const meta = [];
+      if (item.duration_ms) meta.push(item.duration_ms + "ms");
+      if (item.tests && item.tests.total > 0) meta.push("Tests " + item.tests.passed + "/" + item.tests.total);
+      const badge = meta.length ? " (" + meta.join(" • ") + ")" : "";
+      div.innerHTML = `<div class="exec-hdr"><strong>${item.ok ? "Build Passed" : "Build Failed"}:</strong> ${item.file}${badge}</div><div class="exec-out"></div>`;
+      let bodyText = item.output || "";
+      if (item.diagnosis) {
+        bodyText += "\n\nDiagnosis [" + item.diagnosis.error_type + "]: " + item.diagnosis.hint;
+      }
+      div.querySelector(".exec-out").textContent = bodyText;
+      container.appendChild(div);
     }
 
-    function applyCloudSyncData(syncData) {
-      if (!syncData) return;
-      const h = syncData.history;
-      if (h && h.v === 2 && Array.isArray(h.sessions) && h.sessions.length) {
-        sessions = h.sessions;
-        activeSessionId = h.activeId || sessions[0].id;
-        persistSessions();
-      } else if (Array.isArray(h) && h.length) {
-        sessions = [{ id: "chat_" + Date.now(), title: (h[0].content || "Synced Chat").slice(0, 32), updatedAt: Date.now(), messages: h }];
-        activeSessionId = sessions[0].id;
-        persistSessions();
-      }
-      if (syncData.files && Object.keys(syncData.files).length) {
-        files = syncData.files;
-        activeFile = Object.keys(files)[0];
-        syncFiles();
-      }
-      if (syncData.memory) localStorage.setItem("swl_mem", syncData.memory);
-    }
+    async function sendMessage() {
+      const inp = document.getElementById("promptInput");
+      const text = inp.value.trim();
+      if (!text && !pendingImageB64) return;
 
-    async function sendOtpCode() {
-      const name = document.getElementById("otpName").value.trim();
-      const email = document.getElementById("otpEmail").value.trim();
-      const errEl = document.getElementById("authError");
-      const btn = document.getElementById("sendOtpBtn");
-      errEl.textContent = "";
-      btn.textContent = "Sending OTP...";
-      btn.disabled = true;
+      const userMsg = { role: "user", content: text || "Analyze this image." };
+      if (pendingImageB64) userMsg.image = pendingImageB64;
+      history.push(userMsg);
+
+      const imgToSend = pendingImageB64;
+      inp.value = "";
+      inp.style.height = "auto";
+      clearImage();
+      renderChat();
+
+      const sendBtn = document.getElementById("sendBtn");
+      sendBtn.disabled = true;
+
+      const row = document.createElement("div");
+      row.className = "msg-row";
+      const aiDiv = document.createElement("div");
+      aiDiv.className = "msg-ai";
+      aiDiv.innerHTML = `<div class="ai-meta"><span class="ai-badge">C7</span><span class="ai-status">Routing...</span></div><div class="think-box" style="display:none"></div><div class="ai-body"></div>`;
+      row.appendChild(aiDiv);
+      chatBox.appendChild(row);
+      chatBox.scrollTop = chatBox.scrollHeight;
+
+      const statusEl = aiDiv.querySelector(".ai-status");
+      const thinkEl = aiDiv.querySelector(".think-box");
+      const bodyEl = aiDiv.querySelector(".ai-body");
+
+      let fullAnswer = "";
+      let fullThink = "";
+
       try {
-        const res = await fetch("/auth/send-otp", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, email })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Failed to send OTP");
-        document.getElementById("otpStep1").style.display = "none";
-        document.getElementById("otpStep2").style.display = "flex";
-        document.getElementById("otpSentHint").textContent = "Code sent to " + email + " (valid for 5 min)";
-        document.getElementById("otpCodeInput").value = "";
-        document.getElementById("otpCodeInput").focus();
-      } catch (e) {
-        errEl.textContent = e.message;
-      } finally {
-        btn.textContent = "Send 6-Digit OTP";
-        btn.disabled = false;
-      }
-    }
+        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
 
-    async function verifyOtpCode() {
-      const name = document.getElementById("otpName").value.trim();
-      const email = document.getElementById("otpEmail").value.trim();
-      const otp = document.getElementById("otpCodeInput").value.trim();
-      const errEl = document.getElementById("authError");
-      const btn = document.getElementById("verifyOtpBtn");
-      errEl.textContent = "";
-      btn.textContent = "Verifying...";
-      btn.disabled = true;
-      try {
-        const res = await fetch("/auth/verify-otp", {
+        const apiMessages = history.map(m => ({ role: m.role, content: m.content }));
+        const res = await fetch("/chat", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, email, otp })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "OTP verification failed");
-        authToken = data.token;
-        currentUser = data.user;
-        localStorage.setItem("c7_token", authToken);
-        localStorage.setItem("c7_user", JSON.stringify(currentUser));
-        localStorage.setItem("swl_pin", "guest");
-        applyCloudSyncData(data.sync);
-        updateAccountUI();
-        closeAuthModal();
-        renderChat();
-      } catch (e) {
-        errEl.textContent = e.message;
-      } finally {
-        btn.textContent = "Verify & Sign In";
-        btn.disabled = false;
-      }
-    }
-
-    async function syncAccountNow(silent = false) {
-      if (!authToken) return;
-      const cleanSessions = sessions.slice(0, 15).map(s => ({
-        id: s.id,
-        title: s.title,
-        updatedAt: s.updatedAt,
-        messages: s.messages.slice(-24).map(m => ({ role: m.role, content: m.content, thinking: m.thinking || "", execs: m.execs || [] }))
-      }));
-      try {
-        await fetch("/auth/sync", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Authorization": "Bearer " + authToken },
+          headers: hdrs,
           body: JSON.stringify({
-            history: { v: 2, activeId: activeSessionId, sessions: cleanSessions },
+            messages: apiMessages,
             files,
-            memory: localStorage.getItem("swl_mem") || ""
+            memory: memoryText,
+            auto_heal: autoHeal,
+            image_b64: imgToSend,
+            model_mode: modelMode
           })
         });
-        if (!silent) alert("Synced multi-chat history, files & memory to encrypted C7 cloud!");
-      } catch (_) {}
-    }
 
-    function logoutUser() {
-      authToken = "";
-      currentUser = null;
-      localStorage.removeItem("c7_token");
-      localStorage.removeItem("c7_user");
-      updateAccountUI();
-      closeAuthModal();
-      renderChat();
-    }
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: "Request failed" }));
+          throw new Error(err.detail || "HTTP " + res.status);
+        }
 
-    function enterAsGuest() {
-      localStorage.setItem("swl_pin", "guest");
-      closeAuthModal();
-      updateAccountUI();
-    }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
 
-    function savePin() {
-      const val = document.getElementById("pinInput").value.trim();
-      if (!val) return;
-      localStorage.setItem("swl_pin", val);
-      closeAuthModal();
-      updateAccountUI();
-    }
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop();
 
-    async function checkAuth() {
-      updateAccountUI();
-      if (authToken) {
-        try {
-          const res = await fetch("/auth/me", { headers: { "Authorization": "Bearer " + authToken } });
-          if (res.ok) {
-            const data = await res.json();
-            currentUser = data.user;
-            localStorage.setItem("c7_user", JSON.stringify(currentUser));
-            applyCloudSyncData(data.sync);
-            updateAccountUI();
-            renderChat();
-            return;
-          } else {
-            logoutUser();
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const evt = JSON.parse(line);
+            if (evt.type === "status") {
+              statusEl.textContent = evt.text;
+            } else if (evt.type === "thinking") {
+              thinkEl.style.display = "block";
+              fullThink += evt.text;
+              thinkEl.textContent = fullThink;
+            } else if (evt.type === "answer") {
+              fullAnswer += evt.text;
+              bodyEl.innerHTML = formatMarkdown(fullAnswer);
+            } else if (evt.type === "artifact") {
+              appendArtifactCard(aiDiv, evt);
+            } else if (evt.type === "exec") {
+              appendExecCard(aiDiv, evt);
+            } else if (evt.type === "error") {
+              bodyEl.innerHTML += `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">${evt.text}</p>`;
+            }
+            chatBox.scrollTop = chatBox.scrollHeight;
           }
-        } catch (_) {}
+        }
+
+        parseAndApplyFiles(fullAnswer, true);
+        history.push({ role: "assistant", content: fullAnswer });
+        localStorage.setItem("c7_history", JSON.stringify(history.slice(-40)));
+        document.getElementById("msgCountBadge").textContent = history.length;
+        if (authToken) syncAccountNow(true);
+      } catch (err) {
+        bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12.5px;">${err.message}</p>`;
+      } finally {
+        sendBtn.disabled = false;
       }
-      if (!localStorage.getItem("swl_pin") && !authToken) openAuthModal();
     }
 
-    function switchTab(t) {
-      ["chat", "code", "net"].forEach(id => {
-        document.getElementById("nav" + id[0].toUpperCase() + id.slice(1)).classList.toggle("active", id === t);
-        document.getElementById("view" + id[0].toUpperCase() + id.slice(1)).classList.toggle("active", id === t);
-      });
-      document.getElementById("sidebar").classList.remove("open");
-      document.getElementById("scrim").classList.remove("open");
-      if (t === "code") renderWorkspace();
-      if (t === "net") loadNodes();
+    function newChat() {
+      if (!confirm("Clear current chat thread?")) return;
+      history = [];
+      localStorage.setItem("c7_history", "[]");
+      renderChat();
+      toggleDrawer(false);
     }
 
-    function openMem() {
-      document.getElementById("sidebar").classList.remove("open");
-      document.getElementById("scrim").classList.remove("open");
-      document.getElementById("memInput").value = localStorage.getItem("swl_mem") || "";
-      document.getElementById("memModal").classList.add("open");
-    }
-    function saveMem() {
-      localStorage.setItem("swl_mem", document.getElementById("memInput").value);
-      document.getElementById("memModal").classList.remove("open");
-      syncAccountNow(true);
-    }
-
-    function useCmd(cmd) {
-      inputEl.value = cmd + (inputEl.value === "/" ? "" : inputEl.value);
-      document.getElementById("slashMenu").classList.remove("open");
-      sendBtn.classList.add("ready");
-      inputEl.focus();
-    }
-
-    function quickPrompt(text) {
-      inputEl.value = text;
-      document.getElementById("form").dispatchEvent(new Event("submit"));
-    }
-
+    /* --- WORKSPACE & VERSIONING --- */
     function saveCheckpoint(label = "Manual edit") {
       checkpoints.push({
         ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
@@ -829,12 +975,52 @@
       return { ts: item.ts || "Saved", label: item.label || "Snapshot", files: JSON.parse(item.snapshot) };
     }
 
+    function syncFiles() {
+      localStorage.setItem("c7_files", JSON.stringify(files));
+      document.getElementById("fileCountBadge").textContent = Object.keys(files).length;
+    }
+
+    function renderWorkspace() {
+      const pills = document.getElementById("filePills");
+      pills.innerHTML = "";
+      const names = Object.keys(files);
+      document.getElementById("fileCountBadge").textContent = names.length;
+      if (!names.includes(activeFile)) activeFile = names[0] || "";
+
+      names.forEach(fn => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "file-pill" + (fn === activeFile ? " active" : "");
+        b.textContent = fn;
+        b.onclick = () => { activeFile = fn; renderWorkspace(); };
+        pills.appendChild(b);
+      });
+      editor.value = activeFile ? (files[activeFile] || "") : "";
+    }
+
+    function saveEditorContent() {
+      if (!activeFile) return;
+      files[activeFile] = editor.value;
+      syncFiles();
+    }
+
+    function createNewFile() {
+      const name = prompt("New filename (e.g. app.py, index.html):");
+      if (!name || !name.trim()) return;
+      saveCheckpoint("Created " + name.trim());
+      files[name.trim()] = "";
+      activeFile = name.trim();
+      syncFiles();
+      renderWorkspace();
+    }
+
     function addRequirementsFile() {
       if (!files["requirements.txt"]) {
         saveCheckpoint("Added requirements.txt");
         files["requirements.txt"] = "# Add Python packages below (one per line)\n";
       }
       activeFile = "requirements.txt";
+      syncFiles();
       renderWorkspace();
     }
 
@@ -854,6 +1040,7 @@
           "    unittest.main()\n";
       }
       activeFile = testName;
+      syncFiles();
       renderWorkspace();
     }
 
@@ -865,8 +1052,63 @@
       files[next.trim()] = files[activeFile];
       delete files[activeFile];
       activeFile = next.trim();
+      syncFiles();
       renderWorkspace();
-      syncAccountNow(true);
+    }
+
+    function deleteCurrentFile() {
+      if (!activeFile || Object.keys(files).length <= 1) return alert("Keep at least one file.");
+      if (!confirm("Delete " + activeFile + "?")) return;
+      saveCheckpoint("Deleted " + activeFile);
+      delete files[activeFile];
+      activeFile = Object.keys(files)[0];
+      syncFiles();
+      renderWorkspace();
+    }
+
+    async function runCurrentFile() {
+      if (!activeFile) return;
+      if (activeFile.endsWith(".html")) {
+        document.getElementById("previewFrame").srcdoc = files[activeFile];
+        document.getElementById("previewModal").classList.add("open");
+        return;
+      }
+      terminal.style.color = "#60a5fa";
+      terminal.textContent = "$ Building & testing " + activeFile + " in isolated sandbox...";
+      const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+      const res = await fetch("/run", { method: "POST", headers: hdrs, body: JSON.stringify({ filename: activeFile, files }) });
+      const data = await res.json();
+      if (!res.ok) {
+        terminal.style.color = "#f87171";
+        terminal.textContent = "Error: " + (data.detail || "Build failed");
+        return;
+      }
+      lastBuildReport = data;
+      const lines = [];
+      lines.push("=== BUILD REPORT (" + (data.build_id || "run") + " • " + (data.duration_ms || 0) + "ms • " + (data.isolation || "sandbox") + ") ===");
+      if (data.dependencies && data.dependencies.length) lines.push("Dependencies: " + data.dependencies.join(", "));
+      if (data.tests && data.tests.total > 0) lines.push("Unit Tests: " + data.tests.passed + "/" + data.tests.total + " passed");
+      if (data.logs && data.logs.length) lines.push(data.logs.join("\n"));
+      lines.push("--- Output ---\n" + (data.output || "(No output)"));
+      if (data.diagnosis) {
+        lines.push("--- Diagnosis ---\n[" + data.diagnosis.error_type + "] " + data.diagnosis.message + "\nHint: " + data.diagnosis.hint);
+      }
+      terminal.style.color = data.ok ? "#34d399" : "#f87171";
+      terminal.textContent = lines.join("\n");
+    }
+
+    async function downloadZip() {
+      const res = await fetch("/export-zip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files, report: lastBuildReport })
+      });
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "C7-GousuLab-Export.zip";
+      a.click();
     }
 
     async function openDiffModal() {
@@ -890,7 +1132,7 @@
       const norm = normalizeCheckpoint(checkpoints[idx]);
       const box = document.getElementById("diffContainer");
       const title = document.getElementById("diffSummaryTitle");
-      box.innerHTML = "<div style='color:var(--muted);font-size:13px;'>Computing diff...</div>";
+      box.innerHTML = "<div style='color:var(--muted);font-size:12.5px;'>Computing diff...</div>";
       const res = await fetch("/workspace/diff", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -899,17 +1141,17 @@
       const data = await res.json();
       title.textContent = "Diff: " + data.changed_files + " file(s) (+" + data.added + " / -" + data.removed + ")";
       if (!data.files || !data.files.length) {
-        box.innerHTML = "<div style='color:var(--muted);font-size:13px;padding:12px;'>No changes between this snapshot and current workspace.</div>";
+        box.innerHTML = "<div style='color:var(--muted);font-size:12.5px;padding:10px;'>No changes since this snapshot.</div>";
         return;
       }
       box.innerHTML = "";
       data.files.forEach(f => {
         const card = document.createElement("div");
         card.className = "diff-file";
-        card.innerHTML = "<div class='diff-hdr'><span>" + f.path + " (" + f.status + ")</span><span>+" + f.added + " / -" + f.removed + "</span></div>";
+        card.innerHTML = `<div class="diff-hdr"><span>${f.path} (${f.status})</span><span>+${f.added} / -${f.removed}</span></div>`;
         const pre = document.createElement("div");
         pre.className = "diff-pre";
-        (f.patch || "(Binary or empty diff)").split("\n").forEach(line => {
+        (f.patch || "").split("\n").forEach(line => {
           const span = document.createElement("div");
           if (line.startsWith("+") && !line.startsWith("+++")) span.className = "d-add";
           else if (line.startsWith("-") && !line.startsWith("---")) span.className = "d-del";
@@ -925,13 +1167,12 @@
     function rollbackToSelected() {
       const idx = parseInt(document.getElementById("snapshotSelect").value, 10);
       const norm = normalizeCheckpoint(checkpoints[idx]);
-      if (!confirm("Rollback workspace to snapshot #" + (idx + 1) + " (" + norm.label + ")?")) return;
+      if (!confirm("Rollback workspace to snapshot #" + (idx + 1) + "?")) return;
       saveCheckpoint("Before rollback");
       files = norm.files;
       activeFile = Object.keys(files)[0] || "";
       syncFiles();
       renderWorkspace();
-      syncAccountNow(true);
       document.getElementById("diffModal").classList.remove("open");
     }
 
@@ -965,21 +1206,20 @@
       activeFile = Object.keys(files)[0] || "";
       syncFiles();
       renderWorkspace();
-      syncAccountNow(true);
-      st.textContent = "Pulled " + Object.keys(data.files).length + " files from " + data.owner + "/" + data.repo + " (" + data.commit_sha + ")";
+      st.textContent = "Pulled " + Object.keys(data.files).length + " files (" + data.commit_sha + ")";
     }
 
     async function pushToGitHub() {
       const repo = document.getElementById("ghRepoInput").value.trim();
       const branch = document.getElementById("ghBranchInput").value.trim() || "main";
       const token = document.getElementById("ghTokenInput").value.trim();
-      const commit_message = document.getElementById("ghCommitMsg").value.trim() || "Sync workspace from C7";
+      const commit_message = document.getElementById("ghCommitMsg").value.trim() || "Sync from C7 Workspace";
       const st = document.getElementById("ghSyncStatus");
-      if (!repo || !token) { st.textContent = "Repo and GitHub Token are required to push."; return; }
+      if (!repo || !token) { st.textContent = "Repo and GitHub Token are required."; return; }
       localStorage.setItem("c7_gh_repo", repo);
       localStorage.setItem("c7_gh_branch", branch);
       localStorage.setItem("c7_gh_token", token);
-      st.textContent = "Pushing " + Object.keys(files).length + " files to " + repo + "@" + branch + "...";
+      st.textContent = "Pushing " + Object.keys(files).length + " files...";
       const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
       if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
       const res = await fetch("/github/push", {
@@ -990,548 +1230,158 @@
       const data = await res.json();
       if (!res.ok) { st.textContent = "Push failed: " + (data.detail || res.status); return; }
       saveCheckpoint("Pushed " + data.commit_sha);
-      st.textContent = "Pushed " + data.files_pushed + " files -> commit " + data.commit_sha + " on " + data.branch;
+      st.textContent = "Pushed " + data.files_pushed + " files -> " + data.commit_sha;
     }
 
-    function syncFiles() {
-      localStorage.setItem("swl_files", JSON.stringify(files));
-      document.getElementById("fCount").textContent = Object.keys(files).length;
-    }
-
-    function renderWorkspace() {
-      syncFiles();
-      const pills = document.getElementById("filePills");
-      pills.innerHTML = "";
-      const keys = Object.keys(files);
-      if (!files[activeFile]) activeFile = keys[0] || "";
-      keys.forEach(k => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "f-pill" + (k === activeFile ? " active" : "");
-        b.textContent = k;
-        b.onclick = () => { activeFile = k; renderWorkspace(); };
-        pills.appendChild(b);
-      });
-      editor.value = activeFile ? files[activeFile] : "";
-    }
-
-    function saveEditorContent() {
-      if (activeFile) { files[activeFile] = editor.value; syncFiles(); }
-    }
-
-    function createNewFile() {
-      const name = prompt("New filename:");
-      if (!name || !name.trim()) return;
-      saveCheckpoint();
-      files[name.trim()] = "";
-      activeFile = name.trim();
-      renderWorkspace();
-      syncAccountNow(true);
-    }
-
-    function deleteCurrentFile() {
-      if (!activeFile || Object.keys(files).length <= 1) return alert("Keep at least one file.");
-      if (confirm("Delete " + activeFile + "?")) {
-        saveCheckpoint();
-        delete files[activeFile];
-        activeFile = Object.keys(files)[0];
-        renderWorkspace();
-        syncAccountNow(true);
-      }
-    }
-
-    let lastBuildReport = null;
-
-    async function runCurrentFile() {
-      if (!activeFile) return;
-      if (activeFile.endsWith(".html")) {
-        document.getElementById("previewFrame").srcdoc = files[activeFile];
-        document.getElementById("previewModal").classList.add("open");
-        return;
-      }
-      terminal.style.color = "#8ab4f8";
-      terminal.textContent = "$ Building & testing " + activeFile + " in isolated sandbox...";
-      const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
-      const res = await fetch("/run", { method: "POST", headers: hdrs, body: JSON.stringify({ filename: activeFile, files }) });
-      const data = await res.json();
-      if (!res.ok) {
-        terminal.style.color = "#f28b82";
-        terminal.textContent = "Error: " + (data.detail || "Build failed");
-        return;
-      }
-      lastBuildReport = data;
-      const lines = [];
-      lines.push("=== BUILD REPORT (" + (data.build_id || "run") + " • " + (data.duration_ms || 0) + "ms • " + (data.isolation || "sandbox") + ") ===");
-      if (data.dependencies && data.dependencies.length) {
-        lines.push("Dependencies: " + data.dependencies.join(", "));
-      }
-      if (data.tests && data.tests.total > 0) {
-        lines.push("Unit Tests: " + data.tests.passed + "/" + data.tests.total + " passed, " + data.tests.failed + " failed");
-      }
-      if (data.logs && data.logs.length) {
-        lines.push("--- Build Logs ---");
-        lines.push(data.logs.join("\n"));
-      }
-      lines.push("--- Program Output ---");
-      lines.push(data.output || "(No output)");
-      if (data.diagnosis) {
-        lines.push("--- Error Diagnosis ---");
-        lines.push("[" + data.diagnosis.error_type + "] " + data.diagnosis.message);
-        if (data.diagnosis.file) lines.push("Location: " + data.diagnosis.file + ":" + data.diagnosis.line + " -> " + data.diagnosis.code_line);
-        lines.push("Fix Hint: " + data.diagnosis.hint);
-      }
-      terminal.style.color = data.ok ? "#81c995" : "#f28b82";
-      terminal.textContent = lines.join("\n");
-    }
-
-    async function downloadZip() {
-      const res = await fetch("/export-zip", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files, report: lastBuildReport })
-      });
-      const blob = await res.blob();
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "C7-GousuLab-Export.zip";
-      a.click();
-    }
-
-    function generateEsp32Hub() {
-      switchTab("chat");
-      quickPrompt("Build complete solder-free ESP32 firmware (esp32_hub.ino) and Python controller code.");
-    }
-
+    /* --- NODES & MEMORY --- */
     async function loadNodes() {
-      const res = await fetch("/nodes").then(r => r.json()).catch(() => ({ nodes: {} }));
-      cachedNodes = res.nodes || {};
-      const box = document.getElementById("nodeList");
-      box.innerHTML = "";
-      Object.entries(cachedNodes).forEach(([name, info]) => {
-        const div = document.createElement("div");
-        div.className = "file-card";
-        div.innerHTML = `<div><strong>${name}</strong> (${info.device_type})<br><span style="font-size:11.5px;color:var(--muted);">${info.ip_url}</span></div><button type="button" onclick="delNode('${name}')">Remove</button>`;
-        box.appendChild(div);
-      });
+      const res = await fetch("/nodes");
+      const data = await res.json();
+      const box = document.getElementById("nodesList");
+      const entries = Object.entries(data.nodes || {});
+      if (!entries.length) {
+        box.textContent = "No hardware nodes registered yet.";
+        return;
+      }
+      box.innerHTML = entries.map(([name, info]) =>
+        `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);">
+          <div><strong>${name}</strong> <span style="color:var(--muted);font-family:var(--mono);font-size:11.5px;">(${info.ip_url})</span></div>
+          <button type="button" class="ws-btn" style="color:var(--red);" onclick="removeNode('${name}')">Remove</button>
+        </div>`
+      ).join("");
     }
 
-    async function addNode() {
-      const name = document.getElementById("nodeName").value.trim();
-      const ip_url = document.getElementById("nodeIp").value.trim();
-      const device_type = document.getElementById("nodeType").value;
-      if (!name || !ip_url) return;
+    async function registerNode() {
       const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
       if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
-      await fetch("/nodes/register", { method: "POST", headers: hdrs, body: JSON.stringify({ name, ip_url, device_type }) });
-      document.getElementById("nodeName").value = "";
-      document.getElementById("nodeIp").value = "";
+      const res = await fetch("/nodes/register", {
+        method: "POST",
+        headers: hdrs,
+        body: JSON.stringify({
+          name: document.getElementById("nodeName").value,
+          ip_url: document.getElementById("nodeUrl").value,
+          device_type: document.getElementById("nodeType").value
+        })
+      });
+      if (!res.ok) return alert("Owner sign-in required.");
       loadNodes();
     }
 
-    async function delNode(name) {
+    async function removeNode(name) {
       const hdrs = { "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
       if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
       await fetch("/nodes/" + encodeURIComponent(name), { method: "DELETE", headers: hdrs });
       loadNodes();
     }
 
-    async function triggerDeviceCmd(cmdObj, statusEl) {
-      const entries = Object.entries(cachedNodes);
-      if (!entries.length) { statusEl.textContent = "No device connected in Devices menu."; return; }
-      const [name, info] = entries[0];
-      statusEl.textContent = "Sending to " + name + "...";
-      try {
-        const direct = await fetch(info.ip_url + (cmdObj.endpoint || "/cmd"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cmdObj) });
-        statusEl.textContent = "Sent to " + name + " (" + direct.status + ")";
-      } catch (_) {
-        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
-        const relay = await fetch("/nodes/send", { method: "POST", headers: hdrs, body: JSON.stringify({ target_url: info.ip_url, endpoint: cmdObj.endpoint || "/cmd", payload: cmdObj }) }).then(r => r.json());
-        statusEl.textContent = relay.response || relay.detail;
+    function saveMemory() {
+      memoryText = document.getElementById("memoryInput").value;
+      localStorage.setItem("c7_memory", memoryText);
+      if (authToken) syncAccountNow(true);
+      alert("Context saved.");
+    }
+
+    /* --- AUTH & TURSO CLOUD SYNC --- */
+    function openAuthModal() {
+      updateAuthUI();
+      document.getElementById("authStatus").textContent = "";
+      document.getElementById("authModal").classList.add("open");
+    }
+
+    function updateAuthUI() {
+      const dot = document.getElementById("userDot");
+      const lbl = document.getElementById("userLabel");
+      if (currentUser && authToken) {
+        dot.classList.add("online");
+        lbl.textContent = currentUser.name;
+        document.getElementById("authSignedOut").style.display = "none";
+        document.getElementById("authSignedIn").style.display = "flex";
+        document.getElementById("authUserInfo").textContent = `${currentUser.name} (${currentUser.email}) • Role: ${currentUser.role}`;
+      } else {
+        dot.classList.remove("online");
+        lbl.textContent = "Sign in";
+        document.getElementById("authSignedOut").style.display = "block";
+        document.getElementById("authSignedIn").style.display = "none";
       }
     }
 
-    async function cloneRepo() {
-      const url = document.getElementById("repoUrl").value.trim();
-      const st = document.getElementById("cloneStatus");
-      if (!url) return;
-      st.textContent = "Cloning repository...";
-      const res = await fetch("/clone-repo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repo_url: url }) });
+    async function sendOtp() {
+      const st = document.getElementById("authStatus");
+      st.textContent = "Sending OTP...";
+      const res = await fetch("/auth/send-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: document.getElementById("authEmail").value,
+          name: document.getElementById("authName").value
+        })
+      });
       const data = await res.json();
-      if (!res.ok) { st.textContent = data.detail || "Clone failed"; return; }
-      saveCheckpoint();
-      Object.assign(files, data.files);
-      activeFile = Object.keys(data.files)[0];
-      syncFiles();
-      syncAccountNow(true);
-      st.textContent = "Imported " + Object.keys(data.files).length + " files.";
+      st.textContent = res.ok ? data.message : (data.detail || "Failed to send OTP.");
     }
 
-    async function inspectBinary(e) {
-      const file = e.target.files[0];
-      if (!file) return;
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch("/reverse-inspect", { method: "POST", body: fd });
+    async function verifyOtp() {
+      const st = document.getElementById("authStatus");
+      st.textContent = "Verifying...";
+      const res = await fetch("/auth/verify-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: document.getElementById("authEmail").value,
+          otp: document.getElementById("authOtp").value,
+          name: document.getElementById("authName").value
+        })
+      });
       const data = await res.json();
-      if (!res.ok) return alert(data.detail || "Inspection failed");
-      saveCheckpoint();
-      files[data.filename] = data.report;
-      activeFile = data.filename;
-      syncFiles();
-      inputEl.value = "Analyze " + data.filename + " and rebuild clean source code.";
-      sendBtn.classList.add("ready");
-    }
-
-    function applyAgentDirectives(rawText, commitToDisk = false) {
-      const fileRegex = /<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]*?)<<<END_FILE>>>/g;
-      const cmdRegex = /<<<DEVICE_CMD:\s*(\{[^\n>]+\})>>>/g;
-      let match;
-      const written = [];
-      const cmds = [];
-      let displayMd = rawText;
-
-      while ((match = fileRegex.exec(rawText)) !== null) {
-        const fname = match[1].trim();
-        const content = match[2];
-        if (commitToDisk) { files[fname] = content; activeFile = fname; }
-        written.push(fname);
+      if (!res.ok) { st.textContent = data.detail || "Verification failed."; return; }
+      authToken = data.token;
+      currentUser = data.user;
+      localStorage.setItem("c7_token", authToken);
+      localStorage.setItem("c7_user", JSON.stringify(currentUser));
+      if (data.sync) {
+        if (data.sync.history && data.sync.history.length) history = data.sync.history;
+        if (data.sync.files && Object.keys(data.sync.files).length) files = data.sync.files;
+        if (data.sync.memory) memoryText = data.sync.memory;
+        localStorage.setItem("c7_history", JSON.stringify(history));
+        syncFiles();
+        document.getElementById("memoryInput").value = memoryText;
       }
-      while ((match = cmdRegex.exec(rawText)) !== null) {
-        try { cmds.push(JSON.parse(match[1])); } catch (_) {}
-      }
-      if (written.length > 0) {
-        if (commitToDisk) { saveCheckpoint("AI updated " + written.join(", ")); syncFiles(); }
-        displayMd = displayMd.replace(fileRegex, (_, fn) => "\n> **Created file:** `" + fn.trim() + "`\n");
-      }
-      if (cmds.length > 0) displayMd = displayMd.replace(cmdRegex, "");
-      return { displayMd, written, cmds };
-    }
-
-    function renderMathIn(el) {
-      if (typeof renderMathInElement === "function") {
-        renderMathInElement(el, {
-          delimiters: [
-            { left: "$$", right: "$$", display: true },
-            { left: "$", right: "$", display: false }
-          ],
-          throwOnError: false
-        });
-      }
-    }
-
-    function renderMarkdown(raw, commitToDisk = false) {
-      const { displayMd, written, cmds } = applyAgentDirectives(raw || "", commitToDisk);
-      const temp = document.createElement("div");
-      temp.innerHTML = safeHtml(displayMd);
-      temp.querySelectorAll("table").forEach(tbl => {
-        const w = document.createElement("div"); w.className = "table-wrap";
-        tbl.parentNode.insertBefore(w, tbl); w.appendChild(tbl);
-      });
-      temp.querySelectorAll("pre").forEach(pre => {
-        const w = document.createElement("div"); w.className = "code-wrap";
-        const hdr = document.createElement("div"); hdr.className = "code-header";
-        const c = pre.querySelector("code");
-        const lang = (c && c.className.match(/language-(\w+)/)) ? c.className.match(/language-(\w+)/)[1] : "code";
-        hdr.innerHTML = "<span>" + lang + "</span>";
-        const b = document.createElement("button"); b.type = "button"; b.className = "copy-code"; b.textContent = "Copy";
-        b.onclick = () => { navigator.clipboard.writeText(pre.innerText); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1200); };
-        hdr.appendChild(b);
-        pre.parentNode.insertBefore(w, pre); w.appendChild(hdr); w.appendChild(pre);
-        if (c && typeof hljs !== "undefined") hljs.highlightElement(c);
-      });
-      renderMathIn(temp);
-      written.forEach(fn => {
-        const card = document.createElement("div");
-        card.className = "file-card";
-        card.innerHTML = "<span>" + fn + "</span><button type='button'>Open</button>";
-        card.querySelector("button").onclick = () => { activeFile = fn; switchTab("code"); };
-        temp.appendChild(card);
-      });
-      cmds.forEach(cmd => {
-        const card = document.createElement("div");
-        card.className = "file-card";
-        card.innerHTML = "<div><strong>Device Action:</strong> <code>" + (cmd.action || "trigger") + "</code><div class='cmd-st' style='font-size:11.5px;color:var(--muted);'>Ready</div></div><button type='button'>Send</button>";
-        const st = card.querySelector(".cmd-st");
-        card.querySelector("button").onclick = () => triggerDeviceCmd(cmd, st);
-        temp.appendChild(card);
-      });
-      return temp;
-    }
-
-    function appendArtifactCard(container, item) {
-      const div = document.createElement("div");
-      div.className = "art-card";
-      const isHtml = (item.filename || "").endsWith(".html");
-      div.innerHTML =
-        "<div class='art-meta'>" +
-          "<div class='art-name'>✦ " + item.filename + "</div>" +
-          "<div class='art-sub'>" + (item.size_kb || 0) + " KB • Ready</div>" +
-        "</div>" +
-        "<div class='art-actions'></div>";
-      const actions = div.querySelector(".art-actions");
-
-      if (isHtml) {
-        const prevBtn = document.createElement("button");
-        prevBtn.type = "button";
-        prevBtn.className = "ws-btn";
-        prevBtn.style.cssText = "background:var(--blue);color:#131314;font-weight:600;";
-        prevBtn.textContent = "▶ Preview";
-        prevBtn.onclick = () => {
-          const decoded = decodeURIComponent(escape(atob(item.b64)));
-          document.getElementById("previewFrame").srcdoc = decoded;
-          document.getElementById("previewModal").classList.add("open");
-        };
-        actions.appendChild(prevBtn);
-      }
-
-      const dlBtn = document.createElement("button");
-      dlBtn.type = "button";
-      dlBtn.className = "ws-btn";
-      if (!isHtml) dlBtn.style.cssText = "background:var(--blue);color:#131314;font-weight:600;";
-      dlBtn.textContent = "↓ Download";
-      dlBtn.onclick = () => {
-        const bin = atob(item.b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const blob = new Blob([bytes], { type: item.mime || "application/octet-stream" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = item.filename || "C7-output";
-        a.click();
-      };
-      actions.appendChild(dlBtn);
-      container.appendChild(div);
-    }
-
-    function appendExecCard(container, item) {
-      const div = document.createElement("div");
-      div.className = "exec-card" + (item.ok ? "" : " fail");
-      const meta = [];
-      if (item.duration_ms) meta.push(item.duration_ms + "ms");
-      if (item.tests && item.tests.total > 0) meta.push("Tests " + item.tests.passed + "/" + item.tests.total);
-      const badge = meta.length ? " (" + meta.join(" • ") + ")" : "";
-      div.innerHTML = "<div><strong>" + (item.ok ? "Build Passed" : "Build Failed") + ":</strong> <code>" + item.file + "</code>" + badge + "</div><div class='exec-out'></div>";
-      let bodyText = item.output || "";
-      if (item.diagnosis) {
-        bodyText += "\n\nDiagnosis [" + item.diagnosis.error_type + "]: " + item.diagnosis.hint;
-      }
-      div.querySelector(".exec-out").textContent = bodyText;
-      container.appendChild(div);
-    }
-
-    function renderChat() {
-      chatEl.innerHTML = "";
-      syncFiles();
-      renderSessionList();
-      const session = getActiveSession();
-      const history = session.messages;
-      const greetName = (currentUser && currentUser.name) ? currentUser.name.split(" ")[0] : "to C7";
-      if (history.length === 0) {
-        chatEl.innerHTML = `
-          <div class="hero">
-            <div>
-              <div class="hero-title">Welcome ${greetName}</div>
-              <div class="hero-sub">How can I help you today?</div>
-            </div>
-            <div class="prompt-grid">
-              <div class="prompt-card" onclick="quickPrompt('Explain a tough topic to me like a smart friend')">
-                <p>Learn or explain any topic simply</p>
-                <div class="prompt-icon">✦</div>
-              </div>
-              <div class="prompt-card" onclick="quickPrompt('Help me think through a decision or plan my day')">
-                <p>Advice, ideas &amp; daily planning</p>
-                <div class="prompt-icon">💭</div>
-              </div>
-              <div class="prompt-card" onclick="document.getElementById('imgUp').click()">
-                <p>Analyze any photo, notes, or diagram</p>
-                <div class="prompt-icon">📷</div>
-              </div>
-              <div class="prompt-card" onclick="quickPrompt('Write a story, caption, or creative message for me')">
-                <p>Creative writing &amp; brainstorming</p>
-                <div class="prompt-icon">✎</div>
-              </div>
-            </div>
-          </div>`;
-        return;
-      }
-      history.forEach(m => {
-        if (m.role === "user") {
-          const div = document.createElement("div");
-          div.className = "user";
-          if (m.image) {
-            const img = document.createElement("img");
-            img.className = "user-img";
-            img.src = m.image;
-            div.appendChild(img);
-          }
-          const span = document.createElement("span");
-          span.textContent = m.content;
-          div.appendChild(span);
-          chatEl.appendChild(div);
-        } else {
-          const row = document.createElement("div");
-          row.className = "bot-row";
-          row.innerHTML = `<div class="sparkle">${SPARKLE_SVG}</div><div class="bot-body"></div>`;
-          const body = row.querySelector(".bot-body");
-          if (m.thinking) {
-            const d = document.createElement("details");
-            d.innerHTML = `<summary>Show thinking</summary><div class="think-text"></div>`;
-            d.querySelector(".think-text").textContent = m.thinking;
-            body.appendChild(d);
-          }
-          const md = document.createElement("div"); md.className = "md";
-          md.appendChild(renderMarkdown(m.content, false));
-          body.appendChild(md);
-          (m.execs || []).forEach(ex => appendExecCard(body, ex));
-          chatEl.appendChild(row);
-        }
-      });
-      chatEl.scrollTop = chatEl.scrollHeight;
-    }
-
-    document.getElementById("form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      if (abortCtrl) { abortCtrl.abort(); abortCtrl = null; return; }
-      let text = inputEl.value.trim();
-      const imageToSend = pendingImageB64;
-      if (!text && !imageToSend) return;
-      if (!text && imageToSend) text = "Look at this image and explain or help with what is shown clearly.";
-
-      document.getElementById("slashMenu").classList.remove("open");
-      if (text.startsWith("/build ")) text = "Build a complete, production-ready project with all necessary files for: " + text.slice(7);
-      if (text.startsWith("/esp32 ")) text = "Write complete solder-free ESP32 firmware and Python controller code for: " + text.slice(7);
-      if (text.startsWith("/tv ")) text = "Generate ESP32 IR / Fire TV ADB control code and dispatch device command for: " + text.slice(4);
-      if (text.startsWith("/reverse ")) text = "Reverse engineer and analyze: " + text.slice(9);
-
-      const session = getActiveSession();
-      if (session.messages.length === 0) {
-        session.title = text.slice(0, 34);
-      }
-      session.updatedAt = Date.now();
-      session.messages.push({ role: "user", content: text, image: imageToSend || "" });
-
-      inputEl.value = "";
-      clearPendingImage();
-      sendBtn.classList.remove("ready");
-      persistSessions();
+      updateAuthUI();
       renderChat();
+      renderWorkspace();
+      st.textContent = "Signed in as " + currentUser.name;
+    }
 
-      const row = document.createElement("div");
-      row.className = "bot-row";
-      row.innerHTML = `<div class="sparkle spinning">${SPARKLE_SVG}</div><div class="bot-body" style="color:var(--muted);">Just a sec...</div>`;
-      const sparkleEl = row.querySelector(".sparkle");
-      const botDiv = row.querySelector(".bot-body");
-      chatEl.appendChild(row);
-      chatEl.scrollTop = chatEl.scrollHeight;
+    async function refreshSession() {
+      const res = await fetch("/auth/me", { headers: { Authorization: "Bearer " + authToken } });
+      if (!res.ok) { signOut(); return; }
+      const data = await res.json();
+      currentUser = data.user;
+      localStorage.setItem("c7_user", JSON.stringify(currentUser));
+      updateAuthUI();
+    }
 
-      abortCtrl = new AbortController();
-      const timeoutId = setTimeout(() => abortCtrl && abortCtrl.abort("timeout"), 55000);
-      sendBtn.textContent = "■";
-      sendBtn.classList.add("stop");
-
-      let buffer = "", fullReply = "", fullThink = "";
-      let detailsEl = null, thinkEl = null, mdBox = null;
-      const execLogs = [];
-
-      try {
-        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
-        const res = await fetch("/chat", {
-          method: "POST",
-          signal: abortCtrl.signal,
-          headers: hdrs,
-          body: JSON.stringify({
-            messages: session.messages.map(m => ({ role: m.role, content: m.content })),
-            files,
-            memory: localStorage.getItem("swl_mem") || "",
-            nodes: cachedNodes,
-            image_b64: imageToSend,
-            model_mode: selectedModel
-          })
-        });
-        clearTimeout(timeoutId);
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.detail || "HTTP " + res.status);
-        }
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop();
-          for (const line of lines) {
-            const clean = line.replace(/^data:\s*/, "").trim();
-            if (!clean || clean === "[DONE]") continue;
-            let data;
-            try { data = JSON.parse(clean); } catch (_) { continue; }
-            if (data.type === "thinking") {
-              if (!detailsEl) {
-                botDiv.textContent = "";
-                botDiv.style.color = "var(--text)";
-                detailsEl = document.createElement("details");
-                detailsEl.open = true;
-                detailsEl.innerHTML = `<summary>Thinking...</summary><div class="think-text"></div>`;
-                thinkEl = detailsEl.querySelector(".think-text");
-                botDiv.appendChild(detailsEl);
-              }
-              fullThink += data.text;
-              thinkEl.textContent = fullThink;
-            } else if (data.type === "error") {
-              botDiv.style.color = "#f28b82";
-              botDiv.textContent = "Backend Error: " + data.text;
-            } else if (data.type === "exec") {
-              execLogs.push(data);
-              appendExecCard(botDiv, data);
-            } else if (data.type === "answer" || data.reply || data.content) {
-              if (detailsEl) detailsEl.open = false;
-              if (!mdBox) {
-                if (!detailsEl) { botDiv.textContent = ""; botDiv.style.color = "var(--text)"; }
-                mdBox = document.createElement("div"); mdBox.className = "md";
-                botDiv.appendChild(mdBox);
-              }
-              fullReply += (data.text || data.reply || data.content || "");
-              mdBox.innerHTML = safeHtml(
-                fullReply
-                  .replace(/<<<WRITE_FILE:[^>]+>>>[\s\S]*?(<<<END_FILE>>>|$)/g, "\n*Writing file...*\n")
-                  .replace(/<<<DEVICE_CMD:[^>]+>>>/g, "\n*Preparing device action...*\n")
-              );
-            }
-            chatEl.scrollTop = chatEl.scrollHeight;
-          }
-        }
-        if (fullReply) {
-          applyAgentDirectives(fullReply, true);
-          session.messages.push({ role: "assistant", content: fullReply, thinking: fullThink, execs: execLogs });
-          persistSessions();
-          syncAccountNow(true);
-          renderChat();
-        } else if (!botDiv.textContent.startsWith("Backend Error:")) {
-          botDiv.style.color = "#f28b82";
-          botDiv.textContent = "No response received from /chat.";
-        }
-      } catch (err) {
-        clearTimeout(timeoutId);
-        botDiv.style.color = "#f28b82";
-        botDiv.textContent = (err === "timeout" || err.name === "AbortError") ? "Request timed out." : "Error: " + err.message;
-        session.messages.pop();
-        persistSessions();
-      } finally {
-        sparkleEl.classList.remove("spinning");
-        abortCtrl = null;
-        sendBtn.textContent = "↑";
-        sendBtn.classList.remove("stop");
+    async function syncAccountNow(silent) {
+      if (!authToken) return;
+      const res = await fetch("/auth/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + authToken },
+        body: JSON.stringify({ history, files, memory: memoryText })
+      });
+      if (!silent) {
+        document.getElementById("authStatus").textContent = res.ok ? "Cloud sync complete." : "Sync failed.";
       }
-    });
+    }
 
-    document.getElementById("activeModelBadge").textContent = MODEL_LABELS[selectedModel] || "Vibe ▾";
-    renderChat();
-    checkAuth();
-    loadNodes();
+    function signOut() {
+      authToken = "";
+      currentUser = null;
+      localStorage.removeItem("c7_token");
+      localStorage.removeItem("c7_user");
+      updateAuthUI();
+    }
+
+    initApp();
   </script>
 </body>
 </html>
