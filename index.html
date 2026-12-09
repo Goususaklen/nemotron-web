@@ -6,23 +6,22 @@
   <title>C7 — Gousu-Lab</title>
   <style>
     :root {
-      --bg: #0b0c0e;
-      --panel: #121417;
-      --surface: #181b20;
-      --surface-hover: #1f232a;
-      --border: #252932;
-      --border-strong: #343a46;
+      --bg: #0d0e11;
+      --panel: #13151a;
+      --surface: #1a1d24;
+      --surface-2: #222630;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.15);
       --text: #f3f4f6;
-      --text-dim: #c7ccd4;
-      --muted: #7d8592;
-      --accent: #f3f4f6;
-      --accent-ink: #0b0c0e;
-      --blue: #3b82f6;
-      --green: #10b981;
-      --red: #ef4444;
-      --amber: #f59e0b;
+      --text-dim: #cbd2dc;
+      --muted: #848d9b;
+      --gemini-blue: #8ab4f8;
+      --gemini-tint: rgba(138, 180, 248, 0.12);
+      --emerald: #34d399;
+      --red: #f87171;
       --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+      --spring: cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -31,17 +30,41 @@
       background: var(--bg);
       color: var(--text);
       font-family: var(--sans);
-      font-size: 14.5px;
-      line-height: 1.55;
+      font-size: 15px;
+      line-height: 1.6;
       overflow: hidden;
       -webkit-font-smoothing: antialiased;
     }
 
-    /* --- TOP BAR --- */
+    /* --- KEYFRAME ANIMATIONS --- */
+    @keyframes msgIn {
+      from { opacity: 0; transform: translateY(10px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes cardPop {
+      from { opacity: 0; transform: translateY(8px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes pulseOrb {
+      0%, 100% { transform: scale(1); opacity: 0.9; box-shadow: 0 0 0 0 rgba(138, 180, 248, 0.45); }
+      50% { transform: scale(1.18); opacity: 1; box-shadow: 0 0 0 6px rgba(138, 180, 248, 0); }
+    }
+    @keyframes shimmerText {
+      0% { background-position: -200% center; }
+      100% { background-position: 200% center; }
+    }
+    @keyframes modalIn {
+      from { opacity: 0; transform: translateY(14px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* --- TOP HEADER (CHATGPT + GEMINI HYBRID) --- */
     .topbar {
-      height: 50px;
-      padding: 0 12px;
-      background: var(--panel);
+      height: 54px;
+      padding: 0 14px;
+      background: rgba(13, 14, 17, 0.85);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
@@ -50,356 +73,461 @@
       position: relative;
       z-index: 20;
     }
-    .top-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .top-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .icon-btn {
-      width: 34px; height: 34px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text);
+      width: 36px; height: 36px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-dim);
       display: inline-flex; align-items: center; justify-content: center;
-      cursor: pointer; font-size: 15px; flex-shrink: 0;
+      cursor: pointer; font-size: 16px; flex-shrink: 0;
+      transition: background 0.18s ease, transform 0.15s var(--spring);
     }
-    .icon-btn:active { background: var(--surface-hover); }
+    .icon-btn:hover { background: var(--surface); }
+    .icon-btn:active { transform: scale(0.92); background: var(--surface-2); }
+
     .brand {
       display: flex; align-items: center; gap: 6px;
-      font-weight: 700; font-size: 15px; letter-spacing: -0.02em;
+      font-weight: 600; font-size: 16px; letter-spacing: -0.02em;
+      color: var(--text);
     }
-    .brand-tag {
-      font-family: var(--mono); font-size: 10.5px; font-weight: 500;
-      color: var(--muted); background: var(--surface);
-      border: 1px solid var(--border); padding: 1px 6px; border-radius: 5px;
+    .brand-ver {
+      font-family: var(--mono); font-size: 10.5px; color: var(--gemini-blue);
+      background: var(--gemini-tint); padding: 1px 6px; border-radius: 6px;
     }
 
+    /* Animated Sliding Mode Selector */
     .mode-pills {
+      position: relative;
       display: flex; align-items: center;
-      background: var(--bg);
+      background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 2px;
+      border-radius: 999px;
+      padding: 3px;
       gap: 2px;
       overflow-x: auto;
       scrollbar-width: none;
     }
     .mode-pills::-webkit-scrollbar { display: none; }
     .mode-pill {
+      position: relative; z-index: 1;
       border: none; background: transparent; color: var(--muted);
-      font-family: var(--sans); font-size: 11.5px; font-weight: 500;
-      padding: 4px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+      font-family: var(--sans); font-size: 12px; font-weight: 500;
+      padding: 4px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+      transition: color 0.22s ease, background 0.22s var(--spring), transform 0.15s var(--spring);
     }
+    .mode-pill:active { transform: scale(0.94); }
     .mode-pill.active {
-      background: var(--surface-hover);
+      background: var(--surface-2);
       color: var(--text);
-      box-shadow: inset 0 0 0 1px var(--border-strong);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 0 0 1px var(--border-strong);
     }
 
     .user-pill {
-      height: 32px; padding: 0 10px;
-      border-radius: 8px; border: 1px solid var(--border);
-      background: var(--surface); color: var(--text-dim);
-      font-size: 12px; font-weight: 500;
-      display: inline-flex; align-items: center; gap: 6px;
-      cursor: pointer; flex-shrink: 0; max-width: 115px;
+      height: 34px; padding: 0 12px;
+      border-radius: 999px; border: 1px solid var(--border);
+      background: var(--panel); color: var(--text-dim);
+      font-size: 12.5px; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 7px;
+      cursor: pointer; flex-shrink: 0; max-width: 118px;
+      transition: border-color 0.2s ease, background 0.2s ease, transform 0.15s var(--spring);
     }
-    .user-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
-    .user-dot.online { background: var(--green); }
+    .user-pill:hover { border-color: var(--border-strong); background: var(--surface); }
+    .user-pill:active { transform: scale(0.95); }
+    .user-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; transition: background 0.3s ease; }
+    .user-dot.online { background: var(--emerald); box-shadow: 0 0 8px rgba(52, 211, 153, 0.5); }
     .user-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-    /* --- VIEWS --- */
-    .views { height: calc(100dvh - 50px); position: relative; }
+    /* --- MAIN VIEWS --- */
+    .views { height: calc(100dvh - 54px); position: relative; }
     .view { display: none; height: 100%; flex-direction: column; }
     .view.active { display: flex; }
 
-    /* --- CHAT VIEW --- */
+    /* --- CHAT CANVAS (CHATGPT EDITORIAL + GEMINI MOTION) --- */
     .chat-scroll {
       flex: 1;
       overflow-y: auto;
-      padding: 18px 14px 24px;
+      padding: 20px 16px 28px;
       display: flex;
       flex-direction: column;
-      gap: 18px;
+      gap: 22px;
+      scroll-behavior: smooth;
     }
+
     .empty-state {
       margin: auto;
-      max-width: 440px;
+      max-width: 560px;
       width: 100%;
-      padding: 16px 4px;
+      padding: 12px 4px;
+      animation: msgIn 0.45s var(--spring) both;
     }
-    .empty-kicker {
-      font-family: var(--mono); font-size: 11px; color: var(--muted);
-      text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px;
+    .greeting-title {
+      font-size: 28px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.2;
+      background: linear-gradient(120deg, #f3f4f6 20%, #8ab4f8 65%, #c4b5fd 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 6px;
     }
-    .empty-title {
-      font-size: 21px; font-weight: 600; letter-spacing: -0.02em;
-      color: var(--text); margin-bottom: 6px;
+    .greeting-sub {
+      font-size: 14.5px; color: var(--muted); margin-bottom: 22px;
     }
-    .empty-sub { font-size: 13.5px; color: var(--muted); margin-bottom: 16px; }
-    .starter-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+    .starter-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+    }
     .starter-btn {
-      text-align: left; padding: 11px 13px;
-      border-radius: 10px; border: 1px solid var(--border);
+      text-align: left; padding: 14px 15px;
+      border-radius: 16px; border: 1px solid var(--border);
       background: var(--panel); color: var(--text-dim);
-      font-size: 13px; cursor: pointer;
+      font-size: 13.5px; line-height: 1.4; cursor: pointer;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+      transition: transform 0.22s var(--spring), background 0.2s ease, border-color 0.2s ease;
+    }
+    .starter-btn:hover {
+      transform: translateY(-2px);
+      background: var(--surface);
+      border-color: var(--border-strong);
+    }
+    .starter-btn:active { transform: scale(0.98); }
+    .starter-tag {
+      font-family: var(--mono); font-size: 11px; color: var(--gemini-blue);
       display: flex; justify-content: space-between; align-items: center;
     }
-    .starter-btn:active { background: var(--surface); border-color: var(--border-strong); }
-    .starter-arrow { color: var(--muted); font-family: var(--mono); font-size: 12px; }
 
-    .msg-row { display: flex; flex-direction: column; max-width: 760px; width: 100%; margin: 0 auto; }
+    /* Message Bubbles */
+    .msg-row {
+      display: flex; flex-direction: column;
+      max-width: 740px; width: 100%; margin: 0 auto;
+      animation: msgIn 0.34s var(--spring) both;
+    }
     .msg-user {
       align-self: flex-end;
-      background: var(--surface);
-      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
       color: var(--text);
-      padding: 10px 14px;
-      border-radius: 12px 12px 3px 12px;
-      max-width: 86%;
-      font-size: 14px;
+      padding: 11px 16px;
+      border-radius: 20px 20px 5px 20px;
+      max-width: 84%;
+      font-size: 14.5px;
       white-space: pre-wrap;
       word-break: break-word;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
     }
     .msg-user img {
-      display: block; max-width: 210px; max-height: 180px;
-      border-radius: 8px; margin-bottom: 8px; border: 1px solid var(--border);
+      display: block; max-width: 220px; max-height: 185px;
+      border-radius: 12px; margin-bottom: 8px; border: 1px solid var(--border);
     }
+
     .msg-ai {
       align-self: flex-start;
       width: 100%;
       color: var(--text);
-      font-size: 14.5px;
+      font-size: 15px;
       word-break: break-word;
     }
-    .ai-meta {
-      display: flex; align-items: center; gap: 8px;
+    .ai-hdr {
+      display: flex; align-items: center; gap: 9px;
+      margin-bottom: 6px;
+    }
+    .ai-orb {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--gemini-blue);
+      flex-shrink: 0;
+    }
+    .ai-orb.live { animation: pulseOrb 1.5s infinite ease-in-out; }
+    .ai-name { font-weight: 600; font-size: 13px; color: var(--text); letter-spacing: -0.01em; }
+    .ai-status {
       font-family: var(--mono); font-size: 11px; color: var(--muted);
-      margin-bottom: 5px;
     }
-    .ai-badge {
-      color: var(--text-dim); background: var(--surface);
-      border: 1px solid var(--border); padding: 1px 6px; border-radius: 4px;
+    .ai-status.streaming {
+      background: linear-gradient(90deg, var(--muted) 0%, var(--gemini-blue) 50%, var(--muted) 100%);
+      background-size: 200% auto;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: shimmerText 2s linear infinite;
     }
+
+    /* Gemini-style Collapsible Thinking Trace */
+    .think-wrap {
+      margin: 6px 0 10px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .think-toggle {
+      width: 100%; padding: 7px 12px;
+      background: transparent; border: none; color: var(--muted);
+      font-family: var(--sans); font-size: 12px; font-weight: 500;
+      display: flex; align-items: center; justify-content: space-between;
+      cursor: pointer;
+    }
+    .think-chevron { transition: transform 0.25s var(--spring); font-size: 11px; }
+    .think-wrap.open .think-chevron { transform: rotate(180deg); }
     .think-box {
-      border-left: 2px solid var(--border-strong);
-      padding: 4px 10px; margin-bottom: 8px;
+      display: none;
+      padding: 0 12px 10px;
       font-family: var(--mono); font-size: 11.5px; color: var(--muted);
-      max-height: 130px; overflow-y: auto; white-space: pre-wrap;
+      max-height: 150px; overflow-y: auto; white-space: pre-wrap;
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
     }
-    .ai-body p { margin-bottom: 10px; }
+    .think-wrap.open .think-box { display: block; }
+
+    /* Clean ChatGPT-style Prose & Code Blocks */
+    .ai-body { padding-left: 19px; color: var(--text); }
+    .ai-body p { margin-bottom: 11px; }
     .ai-body p:last-child { margin-bottom: 0; }
-    .ai-body ul, .ai-body ol { padding-left: 20px; margin-bottom: 10px; }
-    .ai-body li { margin-bottom: 4px; }
+    .ai-body ul, .ai-body ol { padding-left: 20px; margin-bottom: 11px; }
+    .ai-body li { margin-bottom: 5px; }
     .ai-body code {
       font-family: var(--mono); font-size: 12.5px;
       background: var(--surface); border: 1px solid var(--border);
-      padding: 1px 5px; border-radius: 5px; color: #e2e8f0;
+      padding: 1px 6px; border-radius: 6px; color: #e2e8f0;
     }
     .code-wrap {
-      margin: 10px 0; border: 1px solid var(--border);
-      border-radius: 10px; overflow: hidden; background: var(--panel);
+      margin: 12px 0; border: 1px solid var(--border);
+      border-radius: 12px; overflow: hidden; background: var(--panel);
     }
     .code-hdr {
-      padding: 6px 11px; background: var(--surface);
+      padding: 7px 12px; background: var(--surface);
       border-bottom: 1px solid var(--border);
       display: flex; justify-content: space-between; align-items: center;
       font-family: var(--mono); font-size: 11px; color: var(--muted);
     }
     .copy-btn {
       border: 1px solid var(--border); background: var(--panel); color: var(--text-dim);
-      font-family: var(--mono); font-size: 10.5px; padding: 2px 8px;
-      border-radius: 5px; cursor: pointer;
+      font-family: var(--sans); font-size: 11px; font-weight: 500;
+      padding: 3px 9px; border-radius: 6px; cursor: pointer;
+      transition: background 0.15s ease, transform 0.15s var(--spring);
     }
+    .copy-btn:active { transform: scale(0.93); }
     .code-pre {
-      padding: 11px 12px; font-family: var(--mono); font-size: 12px;
-      line-height: 1.5; overflow-x: auto; white-space: pre; color: #e5e7eb;
+      padding: 12px 14px; font-family: var(--mono); font-size: 12.5px;
+      line-height: 1.55; overflow-x: auto; white-space: pre; color: #e5e7eb;
     }
 
-    /* --- ARTIFACT & EXEC CARDS --- */
+    /* Artifact & Build Cards */
     .art-card, .exec-card {
-      margin: 10px 0; padding: 10px 12px;
-      border-radius: 10px; border: 1px solid var(--border-strong);
+      margin: 12px 0 12px 19px; padding: 12px 14px;
+      border-radius: 14px; border: 1px solid var(--border-strong);
       background: var(--panel);
+      animation: cardPop 0.35s var(--spring) both;
     }
-    .art-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    .art-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--text); }
+    .art-card {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: linear-gradient(145deg, var(--panel) 0%, rgba(138, 180, 248, 0.06) 100%);
+    }
+    .art-name { font-weight: 600; font-size: 13.5px; color: var(--text); }
     .art-sub { font-family: var(--mono); font-size: 11px; color: var(--muted); }
     .art-actions { display: flex; gap: 6px; flex-shrink: 0; }
-    .exec-card { border-left: 3px solid var(--green); }
+    .exec-card { border-left: 3px solid var(--emerald); }
     .exec-card.fail { border-left-color: var(--red); }
     .exec-hdr { font-family: var(--mono); font-size: 12px; margin-bottom: 6px; }
     .exec-out {
       font-family: var(--mono); font-size: 11.5px; color: var(--text-dim);
-      background: var(--bg); padding: 8px 10px; border-radius: 7px;
+      background: var(--bg); padding: 9px 11px; border-radius: 9px;
       border: 1px solid var(--border); white-space: pre-wrap; max-height: 160px; overflow-y: auto;
     }
 
-    /* --- COMPOSER --- */
+    /* --- FLOATING PILL COMPOSER (GEMINI X CHATGPT) --- */
     .composer-wrap {
-      padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
-      background: var(--bg);
-      border-top: 1px solid var(--border);
+      padding: 8px 14px calc(12px + env(safe-area-inset-bottom));
+      background: linear-gradient(to top, var(--bg) 75%, rgba(13, 14, 17, 0));
     }
     .composer-inner {
-      max-width: 760px; margin: 0 auto;
+      max-width: 740px; margin: 0 auto;
       background: var(--panel);
       border: 1px solid var(--border-strong);
-      border-radius: 12px;
-      padding: 8px 10px;
+      border-radius: 22px;
+      padding: 10px 14px;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .composer-inner:focus-within {
+      border-color: rgba(138, 180, 248, 0.45);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(138, 180, 248, 0.08);
     }
     .img-preview-bar {
-      display: none; align-items: center; gap: 8px;
-      padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--border);
+      display: none; align-items: center; gap: 10px;
+      padding-bottom: 9px; margin-bottom: 9px; border-bottom: 1px solid var(--border);
+      animation: cardPop 0.25s var(--spring) both;
     }
     .img-preview-bar.show { display: flex; }
-    .img-preview-bar img { width: 42px; height: 42px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
-    .composer-row { display: flex; align-items: flex-end; gap: 8px; }
+    .img-preview-bar img { width: 44px; height: 44px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); }
     #promptInput {
-      flex: 1; background: transparent; border: none; outline: none;
-      color: var(--text); font-family: var(--sans); font-size: 14.5px;
-      resize: none; max-height: 130px; min-height: 24px; line-height: 1.45;
-      padding: 3px 0;
+      width: 100%; background: transparent; border: none; outline: none;
+      color: var(--text); font-family: var(--sans); font-size: 15px;
+      resize: none; max-height: 135px; min-height: 24px; line-height: 1.5;
     }
     #promptInput::placeholder { color: var(--muted); }
     .composer-tools {
       display: flex; align-items: center; justify-content: space-between;
-      margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border);
+      margin-top: 8px;
     }
-    .tool-group { display: flex; align-items: center; gap: 6px; }
+    .tool-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .mini-btn {
-      height: 28px; padding: 0 9px; border-radius: 6px;
+      height: 30px; padding: 0 11px; border-radius: 999px;
       border: 1px solid var(--border); background: var(--surface);
-      color: var(--text-dim); font-size: 11.5px; font-weight: 500;
+      color: var(--text-dim); font-size: 12px; font-weight: 500;
       display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+      transition: background 0.15s ease, transform 0.15s var(--spring);
     }
-    .mini-btn.on { border-color: var(--green); color: var(--green); }
-    .send-btn {
-      height: 30px; padding: 0 13px; border-radius: 7px;
-      border: none; background: var(--accent); color: var(--accent-ink);
-      font-weight: 600; font-size: 12.5px; cursor: pointer;
-    }
-    .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .mini-btn:active { transform: scale(0.94); }
+    .mini-btn.on { border-color: rgba(52, 211, 153, 0.4); color: var(--emerald); background: rgba(52, 211, 153, 0.08); }
 
-    /* --- WORKSPACE VIEW --- */
+    .send-btn {
+      width: 34px; height: 34px; border-radius: 50%;
+      border: none; background: var(--text); color: var(--bg);
+      font-weight: 700; font-size: 15px;
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; flex-shrink: 0;
+      transition: transform 0.18s var(--spring), background 0.2s ease, opacity 0.2s ease;
+    }
+    .send-btn:hover { background: var(--gemini-blue); }
+    .send-btn:active { transform: scale(0.88); }
+    .send-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+    /* --- WORKSPACE IDE VIEW --- */
     .ws-toolbar {
-      padding: 8px 10px; background: var(--panel);
+      padding: 8px 12px; background: var(--panel);
       border-bottom: 1px solid var(--border);
       display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
     }
     .ws-toolbar::-webkit-scrollbar { display: none; }
     .ws-btn {
-      height: 30px; padding: 0 10px; border-radius: 7px;
+      height: 31px; padding: 0 11px; border-radius: 8px;
       border: 1px solid var(--border); background: var(--surface);
       color: var(--text); font-size: 12px; font-weight: 500;
       white-space: nowrap; cursor: pointer; flex-shrink: 0;
+      transition: transform 0.15s var(--spring), background 0.15s ease;
     }
-    .ws-btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+    .ws-btn:active { transform: scale(0.95); }
+    .ws-btn.primary { background: var(--gemini-blue); color: #0d0e11; border-color: var(--gemini-blue); font-weight: 600; }
     .file-pills {
-      padding: 6px 10px; background: var(--bg);
+      padding: 7px 12px; background: var(--bg);
       border-bottom: 1px solid var(--border);
       display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
     }
     .file-pills::-webkit-scrollbar { display: none; }
     .file-pill {
-      padding: 4px 10px; border-radius: 6px;
+      padding: 4px 11px; border-radius: 999px;
       border: 1px solid var(--border); background: var(--panel);
       color: var(--muted); font-family: var(--mono); font-size: 11.5px;
       cursor: pointer; white-space: nowrap;
+      transition: all 0.18s var(--spring);
     }
     .file-pill.active {
-      background: var(--surface-hover); color: var(--text);
+      background: var(--surface-2); color: var(--text);
       border-color: var(--border-strong);
     }
     #editor {
       flex: 1; width: 100%; background: var(--bg); color: #e5e7eb;
       border: none; outline: none; resize: none;
-      padding: 12px; font-family: var(--mono); font-size: 12.5px;
+      padding: 14px; font-family: var(--mono); font-size: 13px;
       line-height: 1.55; tab-size: 4;
     }
     #terminal {
       height: 175px; background: var(--panel);
       border-top: 1px solid var(--border);
-      padding: 10px 12px; font-family: var(--mono); font-size: 11.5px;
+      padding: 10px 14px; font-family: var(--mono); font-size: 11.5px;
       color: var(--text-dim); overflow-y: auto; white-space: pre-wrap;
     }
 
     /* --- SECONDARY VIEWS (NODES & MEMORY) --- */
-    .panel-scroll { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; max-width: 680px; width: 100%; margin: 0 auto; }
+    .panel-scroll {
+      flex: 1; overflow-y: auto; padding: 16px;
+      display: flex; flex-direction: column; gap: 14px;
+      max-width: 680px; width: 100%; margin: 0 auto;
+    }
     .card {
       background: var(--panel); border: 1px solid var(--border);
-      border-radius: 10px; padding: 13px;
+      border-radius: 16px; padding: 15px;
       display: flex; flex-direction: column; gap: 10px;
+      animation: cardPop 0.3s var(--spring) both;
     }
-    .card-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
+    .card-title { font-size: 14px; font-weight: 600; color: var(--text); }
     .field {
-      width: 100%; padding: 9px 11px; border-radius: 8px;
+      width: 100%; padding: 10px 12px; border-radius: 10px;
       border: 1px solid var(--border); background: var(--bg);
       color: var(--text); font-family: var(--sans); font-size: 13.5px; outline: none;
+      transition: border-color 0.2s ease;
     }
-    .field:focus { border-color: var(--border-strong); }
+    .field:focus { border-color: var(--gemini-blue); }
 
     /* --- DRAWER & MODALS --- */
     .drawer-bg {
       display: none; position: fixed; inset: 0;
-      background: rgba(0, 0, 0, 0.65); z-index: 40;
+      background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(4px);
+      z-index: 40;
     }
     .drawer-bg.open { display: block; }
     .drawer {
-      width: 268px; height: 100%; background: var(--panel);
+      width: 276px; height: 100%; background: var(--panel);
       border-right: 1px solid var(--border);
-      padding: 14px 12px; display: flex; flex-direction: column; gap: 6px;
+      padding: 16px 12px; display: flex; flex-direction: column; gap: 6px;
+      animation: msgIn 0.25s var(--spring) both;
     }
     .drawer-hdr {
       display: flex; justify-content: space-between; align-items: center;
-      padding: 4px 4px 10px; border-bottom: 1px solid var(--border); margin-bottom: 4px;
+      padding: 4px 6px 12px; border-bottom: 1px solid var(--border); margin-bottom: 6px;
     }
     .nav-item {
-      width: 100%; text-align: left; padding: 9px 11px;
-      border-radius: 8px; border: 1px solid transparent;
+      width: 100%; text-align: left; padding: 10px 12px;
+      border-radius: 12px; border: 1px solid transparent;
       background: transparent; color: var(--text-dim);
-      font-size: 13.5px; font-weight: 500; cursor: pointer;
+      font-size: 14px; font-weight: 500; cursor: pointer;
       display: flex; justify-content: space-between; align-items: center;
+      transition: background 0.15s ease, transform 0.15s var(--spring);
     }
-    .nav-item.active, .nav-item:active {
-      background: var(--surface); border-color: var(--border); color: var(--text);
+    .nav-item:active { transform: scale(0.97); }
+    .nav-item.active {
+      background: var(--gemini-tint);
+      color: var(--gemini-blue);
     }
     .nav-badge {
       font-family: var(--mono); font-size: 11px; color: var(--muted);
       background: var(--bg); border: 1px solid var(--border);
-      padding: 1px 6px; border-radius: 5px;
+      padding: 1px 7px; border-radius: 999px;
     }
 
     .modal-bg {
       display: none; position: fixed; inset: 0;
-      background: rgba(0, 0, 0, 0.72); z-index: 50;
-      align-items: center; justify-content: center; padding: 14px;
+      background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(6px);
+      z-index: 50; align-items: center; justify-content: center; padding: 14px;
     }
     .modal-bg.open { display: flex; }
     .modal-box {
       width: 100%; max-width: 440px; background: var(--panel);
-      border: 1px solid var(--border-strong); border-radius: 12px;
-      padding: 15px; display: flex; flex-direction: column; gap: 10px;
+      border: 1px solid var(--border-strong); border-radius: 18px;
+      padding: 16px; display: flex; flex-direction: column; gap: 10px;
+      animation: modalIn 0.28s var(--spring) both;
     }
     .primary-pill {
-      padding: 10px 14px; border-radius: 8px; border: none;
-      background: var(--accent); color: var(--accent-ink);
-      font-weight: 600; font-size: 13px; cursor: pointer;
+      padding: 10px 16px; border-radius: 999px; border: none;
+      background: var(--gemini-blue); color: #0d0e11;
+      font-weight: 600; font-size: 13.5px; cursor: pointer;
+      transition: transform 0.15s var(--spring), opacity 0.15s ease;
     }
+    .primary-pill:active { transform: scale(0.96); }
 
     /* --- DIFF VIEWER --- */
-    .diff-file { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
-    .diff-hdr { background: var(--surface); padding: 7px 10px; font-family: var(--mono); font-size: 11.5px; display: flex; justify-content: space-between; }
-    .diff-pre { padding: 9px 10px; font-family: var(--mono); font-size: 11px; overflow-x: auto; white-space: pre; line-height: 1.45; background: var(--bg); }
+    .diff-file { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 10px; }
+    .diff-hdr { background: var(--surface); padding: 7px 11px; font-family: var(--mono); font-size: 11.5px; display: flex; justify-content: space-between; }
+    .diff-pre { padding: 9px 11px; font-family: var(--mono); font-size: 11px; overflow-x: auto; white-space: pre; line-height: 1.45; background: var(--bg); }
     .d-add { color: #34d399; }
     .d-del { color: #f87171; }
-    .d-hunk { color: #60a5fa; }
+    .d-hunk { color: #8ab4f8; }
   </style>
 </head>
 <body>
 
-  <!-- TOP NAVIGATION -->
+  <!-- TOP BAR -->
   <header class="topbar">
     <div class="top-left">
       <button type="button" class="icon-btn" onclick="toggleDrawer(true)" aria-label="Menu">☰</button>
-      <div class="brand">C7 <span class="brand-tag">v2.1</span></div>
+      <div class="brand">C7 <span class="brand-ver">2.1</span></div>
       <div class="mode-pills" id="modePills">
         <button type="button" class="mode-pill active" data-mode="vibe" onclick="setMode('vibe')">Vibe</button>
         <button type="button" class="mode-pill" data-mode="think" onclick="setMode('think')">Think</button>
@@ -418,40 +546,45 @@
     <section class="view active" id="viewChat">
       <div class="chat-scroll" id="chatBox">
         <div class="empty-state" id="emptyState">
-          <div class="empty-kicker">Gousu-Lab • Engineering Core</div>
-          <div class="empty-title">What are we building today?</div>
-          <div class="empty-sub">Plan architecture, generate runnable code, test in an isolated sandbox, or inspect hardware &amp; binaries.</div>
+          <div class="greeting-title">Hello, Goususaklen</div>
+          <div class="greeting-sub">Ask anything, build full-stack apps, generate animated decks, or test code in an isolated sandbox.</div>
           <div class="starter-grid">
             <button type="button" class="starter-btn" onclick="useStarter('Create a 6-slide PPT presentation on Edge AI and ESP32 robotics')">
-              <span>Generate a 6-slide PPT deck (.pptx)</span><span class="starter-arrow">→</span>
+              <span>Generate a 6-slide PPT presentation (.pptx)</span>
+              <span class="starter-tag"><span>AUTO-BUILD</span><span>→</span></span>
             </button>
             <button type="button" class="starter-btn" onclick="useStarter('Build an interactive 3D solar system with orbital speed controls')">
-              <span>Build an interactive 3D WebGL scene</span><span class="starter-arrow">→</span>
+              <span>Create an interactive 3D WebGL scene</span>
+              <span class="starter-tag"><span>3D PREVIEW</span><span>→</span></span>
             </button>
-            <button type="button" class="starter-btn" onclick="useStarter('Write a Python kinematics calculator with unit tests and fix any edge cases')">
-              <span>Write &amp; auto-test a Python module</span><span class="starter-arrow">→</span>
+            <button type="button" class="starter-btn" onclick="useStarter('Write a Python kinematics calculator with unit tests and verify it')">
+              <span>Write &amp; auto-test a Python module</span>
+              <span class="starter-tag"><span>SANDBOX</span><span>→</span></span>
+            </button>
+            <button type="button" class="starter-btn" onclick="useStarter('Explain rotational inertia intuitively with a real-world example')">
+              <span>Break down a Physics concept clearly</span>
+              <span class="starter-tag"><span>THINK</span><span>→</span></span>
             </button>
           </div>
         </div>
       </div>
 
+      <!-- FLOATING COMPOSER -->
       <div class="composer-wrap">
         <div class="composer-inner">
           <div class="img-preview-bar" id="imgPreviewBar">
             <img id="imgPreviewThumb" alt="Attachment" />
-            <span style="flex:1; font-size:12px; color:var(--text-dim);">Image attached for Vision</span>
+            <span style="flex:1; font-size:12.5px; color:var(--text-dim);">Photo attached for Vision</span>
             <button type="button" class="ws-btn" onclick="clearImage()">Remove</button>
           </div>
-          <div class="composer-row">
-            <textarea id="promptInput" rows="1" placeholder="Message C7..." oninput="autoGrow(this)" onkeydown="handleKey(event)"></textarea>
-          </div>
+          <textarea id="promptInput" rows="1" placeholder="Ask C7 anything..." oninput="autoGrow(this)" onkeydown="handleKey(event)"></textarea>
           <div class="composer-tools">
             <div class="tool-group">
               <button type="button" class="mini-btn" onclick="document.getElementById('imgInput').click()">+ Photo</button>
-              <button type="button" class="mini-btn" onclick="document.getElementById('binInput').click()">Inspect APK</button>
+              <button type="button" class="mini-btn" onclick="document.getElementById('binInput').click()">APK Inspect</button>
               <button type="button" class="mini-btn on" id="healBtn" onclick="toggleHeal()">Auto-Heal: ON</button>
             </div>
-            <button type="button" class="send-btn" id="sendBtn" onclick="sendMessage()">Send</button>
+            <button type="button" class="send-btn" id="sendBtn" onclick="sendMessage()" aria-label="Send">↑</button>
           </div>
         </div>
       </div>
@@ -509,7 +642,7 @@
   <div class="drawer-bg" id="drawerBg" onclick="if(event.target===this)toggleDrawer(false)">
     <nav class="drawer">
       <div class="drawer-hdr">
-        <span style="font-weight:700; font-size:14px;">C7 Navigation</span>
+        <span style="font-weight:600; font-size:15px;">C7 • Gousu-Lab</span>
         <button type="button" class="ws-btn" onclick="toggleDrawer(false)">✕</button>
       </div>
       <button type="button" class="nav-item active" id="navChat" onclick="switchView('viewChat','navChat')">
@@ -525,7 +658,7 @@
         <span>Context Memory</span>
       </button>
       <div style="margin-top:auto; padding-top:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:6px;">
-        <button type="button" class="nav-item" onclick="newChat()"><span>+ Clear Thread</span></button>
+        <button type="button" class="nav-item" onclick="newChat()"><span>+ New Chat</span></button>
         <button type="button" class="nav-item" onclick="toggleDrawer(false); openAuthModal();"><span>Account &amp; Sync</span></button>
       </div>
     </nav>
@@ -544,13 +677,13 @@
           <input class="field" id="authEmail" type="email" placeholder="Gmail address" />
           <button type="button" class="primary-pill" onclick="sendOtp()">Send 6-Digit OTP</button>
           <input class="field" id="authOtp" placeholder="Enter 6-digit OTP" maxlength="6" />
-          <button type="button" class="ws-btn" style="padding:10px; text-align:center;" onclick="verifyOtp()">Verify &amp; Sign In</button>
+          <button type="button" class="ws-btn" style="height:38px; text-align:center;" onclick="verifyOtp()">Verify &amp; Sign In</button>
         </div>
       </div>
       <div id="authSignedIn" style="display:none; flex-direction:column; gap:8px;">
         <div id="authUserInfo" style="font-size:13px; color:var(--text-dim);"></div>
-        <button type="button" class="ws-btn" style="padding:10px;" onclick="syncAccountNow(false)">Sync Workspace &amp; History Now</button>
-        <button type="button" class="ws-btn" style="padding:10px; color:var(--red);" onclick="signOut()">Sign Out</button>
+        <button type="button" class="ws-btn" style="height:38px;" onclick="syncAccountNow(false)">Sync Workspace &amp; History Now</button>
+        <button type="button" class="ws-btn" style="height:38px; color:var(--red);" onclick="signOut()">Sign Out</button>
       </div>
       <div id="authStatus" style="font-family:var(--mono); font-size:11.5px; color:var(--muted);"></div>
     </div>
@@ -583,7 +716,7 @@
       <input class="field" id="ghTokenInput" type="password" placeholder="GitHub Token (ghp_... for private pull &amp; push)" />
       <input class="field" id="ghCommitMsg" placeholder="Commit message (for Push)" />
       <div style="display:flex; gap:8px;">
-        <button type="button" class="ws-btn" style="flex:1; text-align:center; height:36px;" onclick="pullFromGitHub()">↓ Pull Repo</button>
+        <button type="button" class="ws-btn" style="flex:1; text-align:center; height:38px;" onclick="pullFromGitHub()">↓ Pull Repo</button>
         <button type="button" class="primary-pill" style="flex:1;" onclick="pushToGitHub()">↑ Push Commit</button>
       </div>
       <div id="ghSyncStatus" style="font-size:11.5px; font-family:var(--mono); color:var(--muted); white-space:pre-wrap;"></div>
@@ -594,10 +727,10 @@
   <div class="modal-bg" id="previewModal">
     <div class="modal-box" style="max-width:96vw; height:86dvh; padding:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong style="font-size:13px;">Live Sandbox Preview</strong>
+        <strong style="font-size:13.5px;">Live Sandbox Preview</strong>
         <button type="button" class="ws-btn" onclick="document.getElementById('previewModal').classList.remove('open')">Close</button>
       </div>
-      <iframe id="previewFrame" sandbox="allow-scripts allow-forms allow-modals" style="flex:1; width:100%; border:1px solid var(--border); border-radius:8px; background:#fff;"></iframe>
+      <iframe id="previewFrame" sandbox="allow-scripts allow-forms allow-modals" style="flex:1; width:100%; border:1px solid var(--border); border-radius:10px; background:#fff;"></iframe>
     </div>
   </div>
 
@@ -662,7 +795,7 @@
 
     function autoGrow(el) {
       el.style.height = "auto";
-      el.style.height = Math.min(el.scrollHeight, 130) + "px";
+      el.style.height = Math.min(el.scrollHeight, 135) + "px";
     }
 
     function handleKey(e) {
@@ -765,7 +898,7 @@
         } else {
           const ai = document.createElement("div");
           ai.className = "msg-ai";
-          ai.innerHTML = `<div class="ai-meta"><span class="ai-badge">C7</span></div><div class="ai-body">${formatMarkdown(m.content)}</div>`;
+          ai.innerHTML = `<div class="ai-hdr"><span class="ai-orb"></span><span class="ai-name">C7</span></div><div class="ai-body">${formatMarkdown(m.content)}</div>`;
           row.appendChild(ai);
         }
         chatBox.appendChild(row);
@@ -797,7 +930,7 @@
       div.className = "art-card";
       const isHtml = (item.filename || "").endsWith(".html");
       div.innerHTML =
-        `<div><div class="art-name">${item.filename}</div><div class="art-sub">${item.size_kb || 0} KB • Ready</div></div>` +
+        `<div><div class="art-name">${item.filename}</div><div class="art-sub">${item.size_kb || 0} KB • Generated</div></div>` +
         `<div class="art-actions"></div>`;
       const actions = div.querySelector(".art-actions");
 
@@ -870,12 +1003,20 @@
       row.className = "msg-row";
       const aiDiv = document.createElement("div");
       aiDiv.className = "msg-ai";
-      aiDiv.innerHTML = `<div class="ai-meta"><span class="ai-badge">C7</span><span class="ai-status">Routing...</span></div><div class="think-box" style="display:none"></div><div class="ai-body"></div>`;
+      aiDiv.innerHTML =
+        `<div class="ai-hdr"><span class="ai-orb live"></span><span class="ai-name">C7</span><span class="ai-status streaming">Routing...</span></div>` +
+        `<div class="think-wrap" style="display:none">` +
+          `<button type="button" class="think-toggle" onclick="this.parentElement.classList.toggle('open')"><span>Show reasoning</span><span class="think-chevron">▾</span></button>` +
+          `<div class="think-box"></div>` +
+        `</div>` +
+        `<div class="ai-body"></div>`;
       row.appendChild(aiDiv);
       chatBox.appendChild(row);
       chatBox.scrollTop = chatBox.scrollHeight;
 
+      const orbEl = aiDiv.querySelector(".ai-orb");
       const statusEl = aiDiv.querySelector(".ai-status");
+      const thinkWrap = aiDiv.querySelector(".think-wrap");
       const thinkEl = aiDiv.querySelector(".think-box");
       const bodyEl = aiDiv.querySelector(".ai-body");
 
@@ -922,7 +1063,8 @@
             if (evt.type === "status") {
               statusEl.textContent = evt.text;
             } else if (evt.type === "thinking") {
-              thinkEl.style.display = "block";
+              thinkWrap.style.display = "block";
+              thinkWrap.classList.add("open");
               fullThink += evt.text;
               thinkEl.textContent = fullThink;
             } else if (evt.type === "answer") {
@@ -947,6 +1089,8 @@
       } catch (err) {
         bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12.5px;">${err.message}</p>`;
       } finally {
+        orbEl.classList.remove("live");
+        statusEl.classList.remove("streaming");
         sendBtn.disabled = false;
       }
     }
@@ -1073,7 +1217,7 @@
         document.getElementById("previewModal").classList.add("open");
         return;
       }
-      terminal.style.color = "#60a5fa";
+      terminal.style.color = "#8ab4f8";
       terminal.textContent = "$ Building & testing " + activeFile + " in isolated sandbox...";
       const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
       if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
@@ -1244,7 +1388,7 @@
         return;
       }
       box.innerHTML = entries.map(([name, info]) =>
-        `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);">
+        `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);">
           <div><strong>${name}</strong> <span style="color:var(--muted);font-family:var(--mono);font-size:11.5px;">(${info.ip_url})</span></div>
           <button type="button" class="ws-btn" style="color:var(--red);" onclick="removeNode('${name}')">Remove</button>
         </div>`
