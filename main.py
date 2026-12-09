@@ -1121,6 +1121,33 @@ async def chat(
                     "diagnosis": report.get("diagnosis"),
                 }) + "\n"
 
+                # Independent Verification Engine check (seals verification_tests & emits verification_report.json)
+                v_engine = verification_engine.IndependentVerificationEngine()
+                sealed_vtests, base_vhash = v_engine.seal_verification_tests(files)
+                if sealed_vtests:
+                    files, _blocked_v = v_engine.apply_auto_heal_patch(files, {}, sealed_vtests)
+                    v_report = v_engine.verify(
+                        files,
+                        original_files=req.files,
+                        baseline_test_hash=base_vhash,
+                    )
+                    v_json = v_report.to_json()
+                    files["verification_report.json"] = v_json
+                    yield json.dumps({
+                        "type": "verification",
+                        "status": v_report.verification_status,
+                        "passed": v_report.passed,
+                        "failed": v_report.failed,
+                        "skipped": v_report.skipped,
+                        "exit_code": v_report.execution_exit_code,
+                        "execution_time": v_report.execution_time,
+                        "source_hash": v_report.source_hash[:12],
+                        "test_hash": v_report.test_hash[:12],
+                        "tampered": v_report.tests_tampered,
+                        "reason": v_report.reason,
+                        "report_json": v_json,
+                    }) + "\n"
+
                 if ok:
                     for art in report.get("artifacts", []):
                         yield json.dumps({"type": "artifact", **art}) + "\n"

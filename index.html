@@ -988,6 +988,29 @@ window.addEventListener("error", function(e) {
       container.appendChild(div);
     }
 
+    function appendVerificationCard(container, item) {
+      const div = document.createElement("div");
+      const ok = item.status === "PASS";
+      div.className = "exec-card" + (ok ? "" : " fail");
+      div.style.borderLeftColor = ok ? "var(--emerald)" : (item.status === "UNVERIFIED" ? "#fbbf24" : "var(--red)");
+      div.innerHTML =
+        `<div class="exec-hdr" style="display:flex;justify-content:space-between;align-items:center;">` +
+          `<span><strong>Verification: ${item.status}</strong> (${item.passed} passed, ${item.failed} failed, ${item.skipped} skipped • ${item.execution_time}s)</span>` +
+          `<button type="button" class="copy-btn">↓ report.json</button>` +
+        `</div>` +
+        `<div class="exec-out"></div>`;
+      div.querySelector(".exec-out").textContent =
+        `src:${item.source_hash} | test:${item.test_hash} | exit:${item.exit_code} | tampered:${item.tampered}\n${item.reason}`;
+      div.querySelector(".copy-btn").onclick = () => {
+        const blob = new Blob([item.report_json || "{}"], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "verification_report.json";
+        a.click();
+      };
+      container.appendChild(div);
+    }
+
     function appendExecCard(container, item) {
       const div = document.createElement("div");
       div.className = "exec-card" + (item.ok ? "" : " fail");
@@ -1133,6 +1156,10 @@ window.addEventListener("error", function(e) {
             } else if (evt.type === "exec") {
               flushStreamFrame();
               appendExecCard(aiDiv, evt);
+              chatBox.scrollTop = chatBox.scrollHeight;
+            } else if (evt.type === "verification") {
+              flushStreamFrame();
+              appendVerificationCard(aiDiv, evt);
               chatBox.scrollTop = chatBox.scrollHeight;
             } else if (evt.type === "error") {
               hadError = true;
