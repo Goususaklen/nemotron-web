@@ -424,6 +424,13 @@ def execute_build_and_test(
 
         logs.append(f"[run] Executing {entrypoint} in scrubbed sandbox...")
         try:
+            # Ensure any subdirectory containing test_*.py is an importable Python package
+            for _root, _dirs, _fnames in os.walk(tmpdir):
+                if _root != tmpdir and any(fn.startswith('test_') and fn.endswith('.py') for fn in _fnames):
+                    _init_p = os.path.join(_root, '__init__.py')
+                    if not os.path.exists(_init_p):
+                        open(_init_p, 'a', encoding='utf-8').close()
+
             proc = subprocess.run(
                 [py_exec, target],
                 cwd=tmpdir,
