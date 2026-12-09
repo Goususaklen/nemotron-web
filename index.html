@@ -200,6 +200,9 @@
     .msg-row {
       display: flex; flex-direction: column;
       max-width: 740px; width: 100%; margin: 0 auto;
+      content-visibility: auto;
+      contain-intrinsic-size: 0 96px;
+      will-change: transform, opacity;
       animation: msgIn 0.34s var(--spring) both;
     }
     .msg-user {
@@ -1022,6 +1025,31 @@
 
       let fullAnswer = "";
       let fullThink = "";
+      let renderScheduled = false;
+      let dirtyAnswer = false;
+      let dirtyThink = false;
+
+      function flushStreamFrame() {
+        renderScheduled = false;
+        if (dirtyThink) {
+          dirtyThink = false;
+          thinkWrap.style.display = "block";
+          thinkWrap.classList.add("open");
+          thinkEl.textContent = fullThink;
+        }
+        if (dirtyAnswer) {
+          dirtyAnswer = false;
+          bodyEl.innerHTML = formatMarkdown(fullAnswer);
+        }
+        chatBox.scrollTop = chatBox.scrollHeight;
+      }
+
+      function scheduleRender() {
+        if (!renderScheduled) {
+          renderScheduled = true;
+          requestAnimationFrame(flushStreamFrame);
+        }
+      }
 
       try {
         const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
@@ -1063,24 +1091,29 @@
             if (evt.type === "status") {
               statusEl.textContent = evt.text;
             } else if (evt.type === "thinking") {
-              thinkWrap.style.display = "block";
-              thinkWrap.classList.add("open");
               fullThink += evt.text;
-              thinkEl.textContent = fullThink;
+              dirtyThink = true;
+              scheduleRender();
             } else if (evt.type === "answer") {
               fullAnswer += evt.text;
-              bodyEl.innerHTML = formatMarkdown(fullAnswer);
+              dirtyAnswer = true;
+              scheduleRender();
             } else if (evt.type === "artifact") {
+              flushStreamFrame();
               appendArtifactCard(aiDiv, evt);
+              chatBox.scrollTop = chatBox.scrollHeight;
             } else if (evt.type === "exec") {
+              flushStreamFrame();
               appendExecCard(aiDiv, evt);
+              chatBox.scrollTop = chatBox.scrollHeight;
             } else if (evt.type === "error") {
+              flushStreamFrame();
               bodyEl.innerHTML += `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">${evt.text}</p>`;
             }
-            chatBox.scrollTop = chatBox.scrollHeight;
           }
         }
 
+        flushStreamFrame();
         parseAndApplyFiles(fullAnswer, true);
         history.push({ role: "assistant", content: fullAnswer });
         localStorage.setItem("c7_history", JSON.stringify(history.slice(-40)));

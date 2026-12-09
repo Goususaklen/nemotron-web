@@ -9,7 +9,7 @@ os.environ.setdefault("APP_PIN", "998877")
 os.environ.setdefault("C7_DB_PATH", os.path.join(tempfile.gettempdir(), "c7_v21_test.db"))
 
 # Provide minimal stubs only when running in a lightweight local shell (e.g., Termux) without web deps
-for mod_name in ("fastapi", "fastapi.middleware", "fastapi.middleware.cors", "fastapi.responses", "openai", "pydantic"):
+for mod_name in ("fastapi", "fastapi.middleware", "fastapi.middleware.cors", "fastapi.middleware.gzip", "fastapi.responses", "openai", "pydantic"):
     if mod_name not in sys.modules:
         try:
             __import__(mod_name)
@@ -31,8 +31,12 @@ for mod_name in ("fastapi", "fastapi.middleware", "fastapi.middleware.cors", "fa
                 stub.HTTPException = _HTTPException
                 stub.Request = object
                 stub.UploadFile = object
+            elif mod_name == "fastapi.middleware":
+                stub.__path__ = []
             elif mod_name == "fastapi.middleware.cors":
                 stub.CORSMiddleware = object
+            elif mod_name == "fastapi.middleware.gzip":
+                stub.GZipMiddleware = object
             elif mod_name == "fastapi.responses":
                 stub.FileResponse = object
                 stub.StreamingResponse = object

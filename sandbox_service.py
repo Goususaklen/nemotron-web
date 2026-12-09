@@ -66,76 +66,70 @@ ARTIFACT_MIMES = {
 }
 
 
-def extract_dependencies(files: Dict[str, str]) -> List[str]:
-    """Reads requirements.txt if present, otherwise infers third-party packages from Python AST."""
-    reqs: List[str] = []
+def analyze_python_project(files: Dict[str, str]) -> Tuple[bool, List[str], List[str]]:
+    """Single-pass AST security scan + third-party dependency extractor."""
+    warnings: List[str] = []
+    inferred_deps = set()
+    explicit_deps: List[str] = []
+    has_req_txt = False
+
     if "requirements.txt" in files and files["requirements.txt"].strip():
+        has_req_txt = True
         for raw_line in files["requirements.txt"].splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
             if re.match(r"^[A-Za-z0-9_.\-\[\]]+([<>=!~]=?[A-Za-z0-9_.*+\-]+)?$", line):
-                reqs.append(line)
-        return sorted(set(reqs))
+                explicit_deps.append(line)
 
-    inferred = set()
-    for fname, content in files.items():
-        if not fname.endswith(".py"):
-            continue
-        try:
-            tree = ast.parse(content, filename=fname)
-        except SyntaxError:
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    root = alias.name.split(".")[0]
-                    if root and root not in STDLIB_MODULES and f"{root}.py" not in files:
-                        inferred.add(root)
-            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-                root = node.module.split(".")[0]
-                if root and root not in STDLIB_MODULES and f"{root}.py" not in files:
-                    inferred.add(root)
-    return sorted(inferred)
-
-
-def static_security_scan(files: Dict[str, str]) -> Tuple[bool, List[str]]:
-    """Pre-flight AST security scanner blocking direct & indirect env/host-file leaks."""
-    warnings: List[str] = []
     for fname, content in files.items():
         if not fname.endswith(".py"):
             continue
         try:
             tree = ast.parse(content, filename=fname)
         except SyntaxError as se:
-            return False, [f"SyntaxError in {fname} line {se.lineno}: {se.msg}"]
+            return False, [f"SyntaxError in {fname} line {se.lineno}: {se.msg}"], []
 
         for node in ast.walk(tree):
-            # Block `from os import environ` / `from os import getenv`
-            if isinstance(node, ast.ImportFrom) and node.module == "os":
+            if isinstance(node, ast.Import):
                 for alias in node.names:
-                    if alias.name in ("environ", "environb"):
-                        return False, [f"Blocked in {fname} line {node.lineno}: importing os.{alias.name} is forbidden in sandbox."]
-
-            # Block `os.environ`
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                    root = alias.name.split(".")[0]
+                    if not has_req_txt and root and root not in STDLIB_MODULES and f"{root}.py" not in files:
+                        inferred_deps.add(root)
+            elif isinstance(node, ast.ImportFrom):
+                if node.module == "os":
+                    for alias in node.names:
+                        if alias.name in ("environ", "environb"):
+                            return False, [f"Blocked in {fname} line {node.lineno}: importing os.{alias.name} is forbidden in sandbox."], []
+                if not has_req_txt and node.module and node.level == 0:
+                    root = node.module.split(".")[0]
+                    if root and root not in STDLIB_MODULES and f"{root}.py" not in files:
+                        inferred_deps.add(root)
+            elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
                 if node.value.id == "os" and node.attr in ("environ", "environb"):
-                    return False, [f"Blocked in {fname} line {node.lineno}: reading os.{node.attr} is forbidden in sandbox."]
+                    return False, [f"Blocked in {fname} line {node.lineno}: reading os.{node.attr} is forbidden in sandbox."], []
                 if (node.value.id, node.attr) in BLOCKED_CALLS:
                     warnings.append(f"Restricted call {node.value.id}.{node.attr} in {fname}:{node.lineno}")
-
-            # Block `getattr(os, "environ")`
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
                 if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and node.args[1].value in ("environ", "environb"):
-                    return False, [f"Blocked in {fname} line {node.lineno}: dynamic access to environ is forbidden in sandbox."]
-
-            # Block string literals targeting host secrets or parent traversal
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    return False, [f"Blocked in {fname} line {node.lineno}: dynamic access to environ is forbidden in sandbox."], []
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                 val = node.value
                 if "../" in val or "..\\" in val or any(tok in val for tok in SENSITIVE_PATH_TOKENS):
-                    return False, [f"Blocked in {fname} line {node.lineno}: access to restricted path '{val[:40]}' is forbidden."]
+                    return False, [f"Blocked in {fname} line {node.lineno}: access to restricted path '{val[:40]}' is forbidden."], []
 
-    return True, warnings
+    deps = sorted(set(explicit_deps)) if has_req_txt else sorted(inferred_deps)
+    return True, warnings, deps
+
+
+def extract_dependencies(files: Dict[str, str]) -> List[str]:
+    _, _, deps = analyze_python_project(files)
+    return deps
+
+
+def static_security_scan(files: Dict[str, str]) -> Tuple[bool, List[str]]:
+    safe, msgs, _ = analyze_python_project(files)
+    return safe, msgs
 
 
 def diagnose_traceback(stderr_text: str, files: Dict[str, str]) -> Optional[Dict[str, Any]]:
@@ -214,6 +208,16 @@ def _ensure_cached_venv(deps: List[str], logs: List[str]) -> str:
     if pip_proc.returncode != 0:
         raise RuntimeError(f"Dependency install failed ({elapsed}ms):\n{pip_proc.stderr[-1200:]}")
     logs.append(f"[deps] Installed {len(deps)} package(s) in {elapsed}ms")
+    try:
+        entries = sorted(
+            [os.path.join(VENV_CACHE_DIR, d) for d in os.listdir(VENV_CACHE_DIR)],
+            key=os.path.getmtime,
+            reverse=True,
+        )
+        for stale in entries[4:]:
+            subprocess.run(["rm", "-rf", stale], timeout=5)
+    except Exception:
+        pass
     return py_bin
 
 
@@ -272,10 +276,8 @@ def execute_build_and_test(
     t_start = time.time()
     build_id = f"bld_{int(t_start)}_{os.urandom(3).hex()}"
     logs: List[str] = [f"[build] Starting {build_id} (entrypoint={entrypoint})"]
-    deps = extract_dependencies(files)
-
-    # Stage 1: AST & Security Pre-flight (always runs first, even before remote dispatch)
-    safe, scan_msgs = static_security_scan(files)
+    # Stage 1: Single-pass AST Security Pre-flight + Dependency Extraction
+    safe, scan_msgs, deps = analyze_python_project(files)
     logs.extend([f"[scan] {m}" for m in scan_msgs])
     if not safe:
         diag = diagnose_traceback(scan_msgs[0], files)

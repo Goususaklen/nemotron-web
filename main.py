@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -16,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from openai import OpenAI
 from pydantic import BaseModel
@@ -23,6 +25,8 @@ from pydantic import BaseModel
 import sandbox_service
 
 app = FastAPI(title="C7 V2.1 • Secure Engineering Core")
+
+app.add_middleware(GZipMiddleware, minimum_size=600)
 
 app.add_middleware(
     CORSMiddleware,
@@ -68,6 +72,16 @@ CONNECTED_NODES: Dict[str, dict] = {}
 RATE_BUCKET: Dict[str, List[float]] = {}
 OTP_STORE: Dict[str, dict] = {}
 PROVIDER_COOLDOWNS: Dict[str, float] = {}
+CLIENT_POOL: Dict[Tuple[str, str, float], OpenAI] = {}
+
+
+def get_pooled_client(base_url: str, api_key: str, timeout: float) -> OpenAI:
+    key = (base_url, api_key[:12], timeout)
+    client = CLIENT_POOL.get(key)
+    if client is None:
+        client = get_pooled_client(base_url=base_url, api_key=api_key, timeout=timeout)
+        CLIENT_POOL[key] = client
+    return client
 
 
 def blind_index(value: str) -> str:
@@ -204,6 +218,10 @@ except Exception as db_boot_err:
 # --- SECURITY & TIER HELPERS ---
 def enforce_rate_limit(key: str, max_calls: int, window_sec: int = 60, custom_msg: Optional[str] = None):
     now = time.time()
+    if len(RATE_BUCKET) > 500:
+        stale = [k for k, ts in RATE_BUCKET.items() if not ts or now - ts[-1] > 600]
+        for k in stale:
+            RATE_BUCKET.pop(k, None)
     calls = [t for t in RATE_BUCKET.get(key, []) if now - t < window_sec]
     if len(calls) >= max_calls:
         raise HTTPException(
@@ -625,7 +643,7 @@ async def run_code(
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
     require_signed_in(x_app_pin, authorization, client_ip)
     enforce_rate_limit("sandbox_run:" + client_ip, 20, 60)
-    return sandbox_service.execute_build_and_test(req.filename, req.files, run_tests=True)
+    return await asyncio.to_thread(sandbox_service.execute_build_and_test, req.filename, req.files, True)
 
 
 @app.post("/export-zip")
@@ -648,7 +666,7 @@ async def workspace_diff(req: DiffRequest):
 @app.post("/github/pull")
 async def github_pull(req: GitHubPullRequest):
     try:
-        return sandbox_service.github_pull_repo(req.repo, req.branch, req.token)
+        return await asyncio.to_thread(sandbox_service.github_pull_repo, req.repo, req.branch, req.token)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -663,7 +681,7 @@ async def github_push(
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
     require_owner(x_app_pin, authorization, client_ip)
     try:
-        return sandbox_service.github_push_repo(req.repo, req.branch, req.token, req.commit_message, req.files)
+        return await asyncio.to_thread(sandbox_service.github_push_repo, req.repo, req.branch, req.token, req.commit_message, req.files)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -880,51 +898,51 @@ async def chat(
         if has_image:
             chain = []
             if gemini_key:
-                chain.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=20.0), "gemini-2.5-flash", None, 2048))
+                chain.append((get_pooled_client(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=20.0), "gemini-2.5-flash", None, 2048))
             if groq_key:
-                chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=20.0), "qwen/qwen3.8-27b", None, 2048))
+                chain.append((get_pooled_client(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=20.0), "qwen/qwen3.8-27b", None, 2048))
             if api_key:
-                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=35.0), "moonshotai/kimi-k3.1-pro", {"chat_template_kwargs": {"enable_thinking": False}}, 1536))
+                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=35.0), "moonshotai/kimi-k3.1-pro", {"chat_template_kwargs": {"enable_thinking": False}}, 1536))
             return chain
         if mode == "lite":
             chain = []
             if groq_key:
-                chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "openai/gpt-oss-20b", None, 700))
-                chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "groq/compound-mini", None, 700))
+                chain.append((get_pooled_client(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "openai/gpt-oss-20b", None, 700))
+                chain.append((get_pooled_client(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "groq/compound-mini", None, 700))
             if gemini_key:
-                chain.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=10.0), "gemini-2.5-flash-lite", None, 700))
+                chain.append((get_pooled_client(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=10.0), "gemini-2.5-flash-lite", None, 700))
             if api_key:
-                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "nvidia/nemotron-3-nano-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 700))
-                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "nvidia/nemotron-3.5-lightning-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 700))
+                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "nvidia/nemotron-3-nano-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 700))
+                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "nvidia/nemotron-3.5-lightning-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 700))
             return chain
         if mode == "think":
             chain = []
             if api_key:
-                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=25.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 4096))
+                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=25.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 4096))
             if groq_key:
-                chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=15.0), "openai/gpt-oss-120b", None, 3000))
+                chain.append((get_pooled_client(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=15.0), "openai/gpt-oss-120b", None, 3000))
             if gemini_key:
-                chain.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 3000))
+                chain.append((get_pooled_client(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 3000))
             return chain
         if mode == "builder":
             chain = []
             if groq_key:
-                chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=14.0), "openai/gpt-oss-120b", None, 4096))
+                chain.append((get_pooled_client(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=14.0), "openai/gpt-oss-120b", None, 4096))
             if api_key:
-                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=22.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 6144))
-                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=16.0), "meta/llama-3.3-70b-instruct", None, 4096))
+                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=22.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 6144))
+                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=16.0), "meta/llama-3.3-70b-instruct", None, 4096))
             if gemini_key:
-                chain.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=16.0), "gemini-2.5-flash", None, 4096))
+                chain.append((get_pooled_client(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=16.0), "gemini-2.5-flash", None, 4096))
             return chain
         chain = []
         if groq_key:
-            chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "openai/gpt-oss-120b", None, 900))
-            chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "openai/gpt-oss-20b", None, 900))
+            chain.append((get_pooled_client(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "openai/gpt-oss-120b", None, 900))
+            chain.append((get_pooled_client(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "openai/gpt-oss-20b", None, 900))
         if gemini_key:
-            chain.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=12.0), "gemini-2.5-flash", None, 900))
+            chain.append((get_pooled_client(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=12.0), "gemini-2.5-flash", None, 900))
         if api_key:
-            chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=14.0), "nvidia/nemotron-3.5-lightning-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 900))
-            chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.3-70b-instruct", None, 900))
+            chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=14.0), "nvidia/nemotron-3.5-lightning-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 900))
+            chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.3-70b-instruct", None, 900))
         return chain
 
     def generate():
