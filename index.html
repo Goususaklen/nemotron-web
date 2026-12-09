@@ -73,7 +73,7 @@
       position: relative;
       z-index: 20;
     }
-    .top-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .top-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
     .icon-btn {
       width: 36px; height: 36px;
       border-radius: 10px;
@@ -113,8 +113,8 @@
     .mode-pill {
       position: relative; z-index: 1;
       border: none; background: transparent; color: var(--muted);
-      font-family: var(--sans); font-size: 12px; font-weight: 500;
-      padding: 4px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+      font-family: var(--sans); font-size: 11px; font-weight: 500;
+      padding: 4px 7px; border-radius: 999px; cursor: pointer; white-space: nowrap;
       transition: color 0.22s ease, background 0.22s var(--spring), transform 0.15s var(--spring);
     }
     .mode-pill:active { transform: scale(0.94); }
@@ -130,7 +130,7 @@
       background: var(--panel); color: var(--text-dim);
       font-size: 12.5px; font-weight: 500;
       display: inline-flex; align-items: center; gap: 7px;
-      cursor: pointer; flex-shrink: 0; max-width: 118px;
+      cursor: pointer; flex-shrink: 0; max-width: 92px;
       transition: border-color 0.2s ease, background 0.2s ease, transform 0.15s var(--spring);
     }
     .user-pill:hover { border-color: var(--border-strong); background: var(--surface); }
@@ -239,10 +239,8 @@
       flex-shrink: 0;
     }
     .ai-orb.live { animation: pulseOrb 1.5s infinite ease-in-out; }
-    .ai-name { font-weight: 600; font-size: 13px; color: var(--text); letter-spacing: -0.01em; }
-    .ai-status {
-      font-family: var(--mono); font-size: 11px; color: var(--muted);
-    }
+    .ai-name { font-weight: 600; font-size: 13px; color: var(--text); letter-spacing: -0.01em; white-space: nowrap; flex-shrink: 0; }
+    .ai-status { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .ai-status.streaming {
       background: linear-gradient(90deg, var(--muted) 0%, var(--gemini-blue) 50%, var(--muted) 100%);
       background-size: 200% auto;
@@ -848,7 +846,7 @@
     }
 
     function formatMarkdown(text) {
-      const cleanText = text.replace(/<<<WRITE_FILE:[\s\S]*?<<<END_FILE>>>/g, "").trim();
+      const cleanText = text.replace(/<<<WRITE_FILE:[\s\S]*?<<<END_FILE>>>/g, "").replace(/<<<WRITE_FILE:[\s\S]*$/g, "").trim();
       const parts = cleanText.split(/(```[\s\S]*?```)/g);
       return parts.map(part => {
         if (part.startsWith("```") && part.endsWith("```")) {

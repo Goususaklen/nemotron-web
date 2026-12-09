@@ -926,13 +926,13 @@ async def chat(
             return chain
         if mode == "builder":
             chain = []
-            if groq_key:
-                chain.append((get_pooled_client(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=14.0), "openai/gpt-oss-120b", None, 4096))
-            if api_key:
-                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=22.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 6144))
-                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=16.0), "meta/llama-3.3-70b-instruct", None, 4096))
             if gemini_key:
-                chain.append((get_pooled_client(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=16.0), "gemini-2.5-flash", None, 4096))
+                chain.append((get_pooled_client(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=22.0), "gemini-2.5-flash", None, 8192))
+            if groq_key:
+                chain.append((get_pooled_client(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=18.0), "openai/gpt-oss-120b", None, 8192))
+            if api_key:
+                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=22.0), "meta/llama-3.3-70b-instruct", None, 8192))
+                chain.append((get_pooled_client(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=25.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 8192))
             return chain
         chain = []
         if groq_key:
@@ -1006,6 +1006,8 @@ async def chat(
                         if delta.content is not None:
                             round_answer += delta.content
                             yield json.dumps({"type": "answer", "text": delta.content}) + "\n"
+                    if not round_answer.strip():
+                        raise RuntimeError(f"{p_model} returned an empty response")
                     succeeded = True
                     break
                 except Exception as pe:
@@ -1018,6 +1020,10 @@ async def chat(
                 return
 
             edits = re.findall(r"<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]*?)<<<END_FILE>>>", round_answer)
+            if not edits and "<<<WRITE_FILE:" in round_answer:
+                partial = re.search(r"<<<WRITE_FILE:\s*([^\n>]+)>>>\n([\s\S]+)$", round_answer)
+                if partial:
+                    edits = [(partial.group(1), partial.group(2))]
             if not edits or not req.auto_heal or mode != "builder":
                 break
 
