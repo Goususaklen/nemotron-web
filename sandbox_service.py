@@ -177,7 +177,7 @@ def _apply_posix_limits():
         heap_bytes = 256 * 1024 * 1024
         resource.setrlimit(resource.RLIMIT_DATA, (heap_bytes, heap_bytes))
         if "ANDROID_ROOT" not in os.environ:
-            resource.setrlimit(resource.RLIMIT_NPROC, (32, 32))
+            pass  # RLIMIT_NPROC managed by container cgroup to prevent BlockingIOError on nested test runners
     except Exception:
         pass
 

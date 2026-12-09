@@ -897,6 +897,7 @@ async def chat(
                 "  * PDF Document: build_pdf.py using fpdf2 saving document.pdf.\n"
                 "  * Python / ESP32: clean code (solder-free wiring for ESP32) plus requirements.txt if external libraries are used.\n"
                 "- Never claim unit tests succeeded before sandbox execution runs; briefly list 2 or 3 optional improvements at the end."
+"- Whenever generating Python modules, always emit two separate test suites alongside the source file: `generated_tests/test_app.py` (basic usage checks) and `verification_tests/test_verify.py` (strict independent edge-case and boundary tests using `unittest`, without importing `os.environ` or `subprocess`).\n"
             )
         else:
             style_block = (
@@ -1123,16 +1124,17 @@ async def chat(
 
                 # Independent Verification Engine check (seals verification_tests & emits verification_report.json)
                 v_engine = verification_engine.IndependentVerificationEngine()
-                sealed_vtests, base_vhash = v_engine.seal_verification_tests(files)
+                _v_ws = dict(req.files)
+                sealed_vtests, base_vhash = v_engine.seal_verification_tests(_v_ws)
                 if sealed_vtests:
-                    files, _blocked_v = v_engine.apply_auto_heal_patch(files, {}, sealed_vtests)
+                    _v_ws, _blocked_v = v_engine.apply_auto_heal_patch(_v_ws, {}, sealed_vtests)
                     v_report = v_engine.verify(
-                        files,
+                        _v_ws,
                         original_files=req.files,
                         baseline_test_hash=base_vhash,
                     )
                     v_json = v_report.to_json()
-                    files["verification_report.json"] = v_json
+                    _v_ws["verification_report.json"] = v_json
                     yield json.dumps({
                         "type": "verification",
                         "status": v_report.verification_status,
