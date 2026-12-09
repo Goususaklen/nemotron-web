@@ -1003,11 +1003,20 @@ async def chat(
                         reasoning = getattr(delta, "reasoning_content", None)
                         if reasoning and mode in ("think", "builder"):
                             yield json.dumps({"type": "thinking", "text": reasoning}) + "\n"
-                        if delta.content is not None:
+                        if delta.content:
                             round_answer += delta.content
                             yield json.dumps({"type": "answer", "text": delta.content}) + "\n"
+
+                    # Fallback to non-streaming call if SSE stream yielded empty content
                     if not round_answer.strip():
-                        raise RuntimeError(f"{p_model} returned an empty response")
+                        kwargs["stream"] = False
+                        sync_resp = p_client.chat.completions.create(**kwargs)
+                        if sync_resp.choices and sync_resp.choices[0].message:
+                            txt = sync_resp.choices[0].message.content or ""
+                            if txt.strip():
+                                round_answer = txt
+                                yield json.dumps({"type": "answer", "text": txt}) + "\n"
+
                     if not round_answer.strip():
                         raise RuntimeError(f"{p_model} returned empty content")
                     succeeded = True
