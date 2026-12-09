@@ -1007,7 +1007,6 @@ async def chat(
                             round_answer += delta.content
                             yield json.dumps({"type": "answer", "text": delta.content}) + "\n"
 
-                    # Fallback to non-streaming call if SSE stream yielded empty content
                     if not round_answer.strip():
                         kwargs["stream"] = False
                         sync_resp = p_client.chat.completions.create(**kwargs)
