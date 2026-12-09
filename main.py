@@ -23,6 +23,7 @@ from openai import OpenAI
 from pydantic import BaseModel
 
 import sandbox_service
+import verification_engine
 
 app = FastAPI(title="C7 V2.1 • Secure Engineering Core")
 
@@ -631,6 +632,25 @@ def auth_sync(req: SyncRequest, authorization: Optional[str] = Header(default=""
 def run_python_sandbox(filename: str, files: Dict[str, str]) -> Tuple[bool, Dict[str, Any]]:
     res = sandbox_service.execute_build_and_test(filename, files, run_tests=True)
     return bool(res.get("ok")), res
+
+
+
+class VerifyRequest(BaseModel):
+    files: Dict[str, str]
+    original_files: Optional[Dict[str, str]] = None
+    baseline_test_hash: Optional[str] = None
+
+
+@app.post("/verify")
+async def verify_workspace(req: VerifyRequest):
+    engine = verification_engine.IndependentVerificationEngine()
+    report = await asyncio.to_thread(
+        engine.verify,
+        req.files,
+        req.original_files,
+        req.baseline_test_hash,
+    )
+    return json.loads(report.to_json())
 
 
 @app.post("/run")
