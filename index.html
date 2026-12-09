@@ -928,6 +928,29 @@
       }
     }
 
+    function openLivePreview(rawHtml) {
+      const bridge = `
+<script>
+window.addEventListener("error", function(e) {
+  var box = document.getElementById("__c7_err");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "__c7_err";
+    box.style.cssText = "position:fixed;bottom:10px;left:10px;right:10px;z-index:99999;background:#1f1215;color:#fca5a5;border:1px solid #ef4444;border-radius:8px;padding:8px 10px;font:12px/1.4 monospace;white-space:pre-wrap;";
+    document.body.appendChild(box);
+  }
+  box.textContent = "Preview Error: " + (e.message || e.error || "Script failed to load (check network/CDN)");
+});
+<\/script>`;
+      const importMap = rawHtml.includes("importmap") ? "" : `
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}
+<\/script>`;
+      const injected = bridge + importMap + rawHtml;
+      document.getElementById("previewFrame").srcdoc = injected;
+      document.getElementById("previewModal").classList.add("open");
+    }
+
     function appendArtifactCard(container, item) {
       const div = document.createElement("div");
       div.className = "art-card";
@@ -944,8 +967,7 @@
         prevBtn.textContent = "▶ Preview";
         prevBtn.onclick = () => {
           const decoded = decodeURIComponent(escape(atob(item.b64)));
-          document.getElementById("previewFrame").srcdoc = decoded;
-          document.getElementById("previewModal").classList.add("open");
+          openLivePreview(decoded);
         };
         actions.appendChild(prevBtn);
       }
@@ -1246,8 +1268,7 @@
     async function runCurrentFile() {
       if (!activeFile) return;
       if (activeFile.endsWith(".html")) {
-        document.getElementById("previewFrame").srcdoc = files[activeFile];
-        document.getElementById("previewModal").classList.add("open");
+        openLivePreview(files[activeFile]);
         return;
       }
       terminal.style.color = "#8ab4f8";

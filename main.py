@@ -863,7 +863,7 @@ async def chat(
                 "- Include a companion unit test file (test_<module>.py) for non-trivial Python modules so automated tests verify behavior.\n"
                 "- Formats:\n"
                 "  * Website / Web App: self-contained index.html (inline CSS & JS) for instant live preview.\n"
-                "  * 3D Structure / Model: interactive Three.js index.html with OrbitControls + lighting, plus numpy-stl script if 3D printing is requested.\n"
+                "  * 3D Structure / Model: self-contained index.html using <script type=\"importmap\"> mapping \"three\" to \"https://unpkg.com/three@0.160.0/build/three.module.js\" and \"three/addons/\" to \"https://unpkg.com/three@0.160.0/examples/jsm/\". Always include AmbientLight(0xffffff, 1.2), DirectionalLight(0xffffff, 2.0), GridHelper, OrbitControls with damping, full-viewport html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0b0c0e}, and dark-themed HUD sliders.\n"
                 "  * PPT Presentation: build_deck.py using python-pptx (16:9 widescreen) saving presentation.pptx.\n"
                 "  * PDF Document: build_pdf.py using fpdf2 saving document.pdf.\n"
                 "  * Python / ESP32: clean code (solder-free wiring for ESP32) plus requirements.txt if external libraries are used.\n"
