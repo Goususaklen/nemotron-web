@@ -727,6 +727,18 @@ async def chat(
     if mode not in ("vibe", "think", "builder", "lite"):
         mode = "vibe"
 
+    last_user_msg = ""
+    for m in reversed(req.messages):
+        if m.get("role") == "user":
+            last_user_msg = str(m.get("content", "")).lower()
+            break
+
+    auto_build_pattern = re.compile(
+        r"\b(create|build|make|generate|design|code|develop)\b.*\b(ppt|pptx|powerpoint|presentation|slides?|pdf|3d|three\.js|stl|website|webpage|web\s*app|landing\s*page|app|game|simulator|calculator|dashboard|chart|script|bot|api)\b"
+    )
+    if not is_guest and mode == "vibe" and auto_build_pattern.search(last_user_msg):
+        mode = "builder"
+
     def build_system(current_files: Dict[str, str]) -> str:
         ws = ""
         if current_files and mode == "builder":
@@ -755,11 +767,17 @@ async def chat(
             )
         elif mode == "builder":
             style_block = (
-                "=== HOW YOU TALK (BUILDER & HARDWARE PRO) ===\n"
-                "- Be crisp and practical. Explain briefly, then deliver clean, working code.\n"
-                "- Whenever creating or updating a file, output the COMPLETE file inside:\n"
+                "=== HOW YOU TALK (AUTONOMOUS SINGLE-PROMPT BUILDER) ===\n"
+                "- Start with a short 2-line plan of what you are building, then immediately generate COMPLETE, runnable files.\n"
+                "- Output every file inside:\n"
                 "<<<WRITE_FILE: path/filename.ext>>>\ncomplete file content\n<<<END_FILE>>>\n"
-                "- Prefer minimal, solder-free / breadboard-free ESP32 wiring designs."
+                "- Formats:\n"
+                "  * Website / Web App: create a self-contained index.html (with inline CSS & JS) so it previews live immediately.\n"
+                "  * 3D Structure / Model: create an interactive Three.js index.html (using CDN) with orbit controls & lighting so the user can rotate it in 3D, AND if asked for 3D printing also generate a Python script using numpy-stl to save model.stl.\n"
+                "  * PPT Presentation: write build_deck.py using python-pptx (16:9 widescreen, rich layout, clean visual hierarchy, tables/cards) that saves presentation.pptx in the current working directory.\n"
+                "  * PDF Document: write build_pdf.py using fpdf2 that saves document.pdf in the current working directory.\n"
+                "  * Python / ESP32: write clean code (solder-free wiring for ESP32) plus requirements.txt if external libraries are used.\n"
+                "- Always end your reply by briefly asking if the user wants any improvements, listing 2 or 3 specific upgrade ideas they can ask for next."
             )
         else:
             style_block = (
@@ -944,18 +962,43 @@ async def chat(
                 break
 
             last_py = None
+            html_files = []
             for fname, content in edits:
                 clean_name = fname.strip()
                 workspace[clean_name] = content
-                if clean_name.endswith(".py"):
+                if clean_name.endswith(".py") and not os.path.basename(clean_name).startswith("test_"):
                     last_py = clean_name
+                elif clean_name.endswith(".html"):
+                    html_files.append((clean_name, content))
+
+            for hname, hcontent in html_files:
+                yield json.dumps({
+                    "type": "artifact",
+                    "filename": os.path.basename(hname),
+                    "mime": "text/html",
+                    "size_kb": round(len(hcontent.encode("utf-8")) / 1024, 1),
+                    "b64": base64.b64encode(hcontent.encode("utf-8")).decode("ascii"),
+                }) + "\n"
 
             if not last_py:
                 break
 
-            ok, out = run_python_sandbox(last_py, workspace)
-            yield json.dumps({"type": "exec", "file": last_py, "ok": ok, "output": out}) + "\n"
+            ok, report = run_python_sandbox(last_py, workspace)
+            yield json.dumps({
+                "type": "exec",
+                "file": last_py,
+                "ok": ok,
+                "output": report.get("output", ""),
+                "build_id": report.get("build_id", ""),
+                "duration_ms": report.get("duration_ms", 0),
+                "dependencies": report.get("dependencies", []),
+                "logs": report.get("logs", []),
+                "tests": report.get("tests", {}),
+                "diagnosis": report.get("diagnosis"),
+            }) + "\n"
             if ok:
+                for art in report.get("artifacts", []):
+                    yield json.dumps({"type": "artifact", **art}) + "\n"
                 break
             convo.append({"role": "assistant", "content": round_answer})
             convo.append(

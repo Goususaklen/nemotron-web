@@ -1,8 +1,460 @@
-
-
+import ast
 import base64
 import difflib
+import hashlib
+import io
+import json
+import os
+import re
+import resource
+import subprocess
+import sys
+import tempfile
+import time
 import urllib.error
+import urllib.request
+import zipfile
+from typing import Any, Dict, List, Optional, Tuple
+
+SANDBOX_RUNNER_URL = os.environ.get("SANDBOX_RUNNER_URL", "").strip().rstrip("/")
+SANDBOX_RUNNER_KEY = os.environ.get("SANDBOX_RUNNER_KEY", "").strip()
+VENV_CACHE_DIR = os.environ.get("C7_VENV_CACHE", "/tmp/c7_venvs")
+
+STDLIB_MODULES = getattr(sys, "stdlib_module_names", set()) | {
+    "os", "sys", "json", "re", "math", "time", "datetime", "random", "hashlib",
+    "hmac", "base64", "io", "subprocess", "tempfile", "zipfile", "sqlite3",
+    "urllib", "http", "pathlib", "typing", "collections", "itertools", "functools",
+    "unittest", "asyncio", "dataclasses", "enum", "csv", "statistics", "string",
+}
+
+BLOCKED_CALLS = {
+    ("os", "system"), ("os", "popen"), ("os", "execv"), ("os", "execl"),
+    ("subprocess", "Popen"), ("subprocess", "run"), ("subprocess", "call"),
+    ("ctypes", "CDLL"), ("shutil", "rmtree"),
+}
+
+ERROR_HINTS = {
+    "ModuleNotFoundError": "Add the missing package to requirements.txt so the dependency manager installs it before execution.",
+    "ImportError": "Verify the symbol name exists in the imported module or check for circular imports.",
+    "SyntaxError": "Check for missing colons, unclosed brackets/quotes, or invalid indentation at the reported line.",
+    "IndentationError": "Ensure consistent 4-space indentation across the block.",
+    "NameError": "Variable or function is referenced before assignment or misspelled.",
+    "TypeError": "Check argument counts and data types passed into the function or operator.",
+    "KeyError": "Use dict.get(key) or verify the dictionary contains the expected key.",
+    "AttributeError": "Confirm the object is not None and exposes the requested method/attribute.",
+    "ZeroDivisionError": "Guard the denominator against 0 before dividing.",
+}
+
+ARTIFACT_MIMES = {
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".pdf": "application/pdf",
+    ".stl": "model/stl",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".svg": "image/svg+xml",
+    ".csv": "text/csv",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".html": "text/html",
+    ".zip": "application/zip",
+}
+
+
+def extract_dependencies(files: Dict[str, str]) -> List[str]:
+    """Reads requirements.txt if present, otherwise infers third-party packages from Python AST."""
+    reqs: List[str] = []
+    if "requirements.txt" in files and files["requirements.txt"].strip():
+        for raw_line in files["requirements.txt"].splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if re.match(r"^[A-Za-z0-9_.\-\[\]]+([<>=!~]=?[A-Za-z0-9_.*+\-]+)?$", line):
+                reqs.append(line)
+        return sorted(set(reqs))
+
+    inferred = set()
+    for fname, content in files.items():
+        if not fname.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(content, filename=fname)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root = alias.name.split(".")[0]
+                    if root and root not in STDLIB_MODULES and f"{root}.py" not in files:
+                        inferred.add(root)
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                root = node.module.split(".")[0]
+                if root and root not in STDLIB_MODULES and f"{root}.py" not in files:
+                    inferred.add(root)
+    return sorted(inferred)
+
+
+def static_security_scan(files: Dict[str, str]) -> Tuple[bool, List[str]]:
+    """Pre-flight AST check before local fallback execution."""
+    warnings: List[str] = []
+    for fname, content in files.items():
+        if not fname.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(content, filename=fname)
+        except SyntaxError as se:
+            return False, [f"SyntaxError in {fname} line {se.lineno}: {se.msg}"]
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                if node.value.id == "os" and node.attr == "environ":
+                    return False, [f"Blocked in {fname} line {node.lineno}: reading os.environ is forbidden in sandbox."]
+                if (node.value.id, node.attr) in BLOCKED_CALLS:
+                    warnings.append(f"Restricted call {node.value.id}.{node.attr} in {fname}:{node.lineno}")
+    return True, warnings
+
+
+def diagnose_traceback(stderr_text: str, files: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """Extracts structured root-cause diagnostics from Python tracebacks."""
+    if not stderr_text.strip():
+        return None
+    tb_matches = re.findall(r'File "([^"]+)", line (\d+), in ([^\n]+)', stderr_text)
+    err_match = re.search(r"^([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception)):\s*(.+)$", stderr_text, re.M)
+
+    err_type = err_match.group(1) if err_match else "RuntimeError"
+    err_msg = err_match.group(2).strip() if err_match else stderr_text.splitlines()[-1][:240]
+
+    target_file = ""
+    line_no = 0
+    func_name = ""
+    code_line = ""
+
+    for fpath, lnum, fn in reversed(tb_matches):
+        base = os.path.basename(fpath)
+        if base in files:
+            target_file = base
+            line_no = int(lnum)
+            func_name = fn.strip()
+            src_lines = files[base].splitlines()
+            if 1 <= line_no <= len(src_lines):
+                code_line = src_lines[line_no - 1].strip()
+            break
+
+    return {
+        "error_type": err_type,
+        "message": err_msg,
+        "file": target_file,
+        "line": line_no,
+        "function": func_name,
+        "code_line": code_line,
+        "hint": ERROR_HINTS.get(err_type, "Inspect the stack frame and variable state at the reported line."),
+    }
+
+
+def _apply_posix_limits():
+    """Applies hard CPU, memory, process, and file-size ceilings to child processes."""
+    try:
+        resource.setrlimit(resource.RLIMIT_CPU, (8, 8))
+        mem_bytes = 256 * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (5 * 1024 * 1024, 5 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_NPROC, (32, 32))
+    except Exception:
+        pass
+
+
+def _ensure_cached_venv(deps: List[str], logs: List[str]) -> str:
+    """Creates or reuses a hash-keyed virtualenv for project dependencies."""
+    if not deps:
+        return sys.executable
+    os.makedirs(VENV_CACHE_DIR, exist_ok=True)
+    dep_hash = hashlib.sha256("\n".join(deps).encode("utf-8")).hexdigest()[:16]
+    venv_dir = os.path.join(VENV_CACHE_DIR, dep_hash)
+    py_bin = os.path.join(venv_dir, "bin", "python")
+
+    if os.path.exists(py_bin):
+        logs.append(f"[deps] Cache hit ({dep_hash}): {', '.join(deps)}")
+        return py_bin
+
+    t0 = time.time()
+    logs.append(f"[deps] Creating isolated venv {dep_hash} & installing: {', '.join(deps)}")
+    subprocess.run([sys.executable, "-m", "venv", venv_dir], check=True, capture_output=True, timeout=25)
+    pip_proc = subprocess.run(
+        [py_bin, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", *deps],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    elapsed = round((time.time() - t0) * 1000)
+    if pip_proc.returncode != 0:
+        raise RuntimeError(f"Dependency install failed ({elapsed}ms):\n{pip_proc.stderr[-1200:]}")
+    logs.append(f"[deps] Installed {len(deps)} package(s) in {elapsed}ms")
+    return py_bin
+
+
+def _collect_artifacts(tmpdir: str, input_files: Dict[str, str]) -> List[Dict[str, Any]]:
+    """Captures generated PPTX, PDF, STL, image, or HTML files before sandbox cleanup."""
+    artifacts: List[Dict[str, Any]] = []
+    for root, _, filenames in os.walk(tmpdir):
+        for fn in filenames:
+            ext = os.path.splitext(fn)[1].lower()
+            if ext not in ARTIFACT_MIMES:
+                continue
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, tmpdir)
+            if rel in input_files and ext == ".html":
+                continue
+            size = os.path.getsize(full)
+            if size == 0 or size > 4_500_000:
+                continue
+            with open(full, "rb") as bf:
+                raw = bf.read()
+            artifacts.append({
+                "filename": os.path.basename(rel),
+                "mime": ARTIFACT_MIMES[ext],
+                "size_kb": round(len(raw) / 1024, 1),
+                "b64": base64.b64encode(raw).decode("ascii"),
+            })
+            if len(artifacts) >= 4:
+                return artifacts
+    return artifacts
+
+
+def _run_remote_sandbox(entrypoint: str, files: Dict[str, str], deps: List[str]) -> Dict[str, Any]:
+    """Dispatches execution to an isolated external container/microVM runner service."""
+    payload = json.dumps({
+        "language": "python",
+        "entrypoint": entrypoint,
+        "files": files,
+        "dependencies": deps,
+        "run_tests": True,
+        "timeout_sec": 12,
+    }).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if SANDBOX_RUNNER_KEY:
+        headers["Authorization"] = f"Bearer {SANDBOX_RUNNER_KEY}"
+    req = urllib.request.Request(f"{SANDBOX_RUNNER_URL}/execute", data=payload, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def execute_build_and_test(
+    entrypoint: str,
+    files: Dict[str, str],
+    run_tests: bool = True,
+) -> Dict[str, Any]:
+    """Full isolated build, dependency sync, test runner, artifact capture, and diagnostic pipeline."""
+    t_start = time.time()
+    build_id = f"bld_{int(t_start)}_{os.urandom(3).hex()}"
+    logs: List[str] = [f"[build] Starting {build_id} (entrypoint={entrypoint})"]
+    deps = extract_dependencies(files)
+
+    if SANDBOX_RUNNER_URL:
+        logs.append(f"[sandbox] Dispatching to remote isolated runner: {SANDBOX_RUNNER_URL}")
+        try:
+            remote = _run_remote_sandbox(entrypoint, files, deps)
+            remote.setdefault("build_id", build_id)
+            remote["logs"] = logs + remote.get("logs", [])
+            if not remote.get("ok") and not remote.get("diagnosis"):
+                remote["diagnosis"] = diagnose_traceback(remote.get("output", ""), files)
+            return remote
+        except Exception as re_err:
+            logs.append(f"[sandbox] Remote runner unreachable ({re_err}); falling back to hardened local sandbox.")
+
+    safe, scan_msgs = static_security_scan(files)
+    logs.extend([f"[scan] {m}" for m in scan_msgs])
+    if not safe:
+        diag = diagnose_traceback(scan_msgs[0], files)
+        return {
+            "build_id": build_id,
+            "ok": False,
+            "isolation": "hardened-local-rlimit",
+            "duration_ms": round((time.time() - t_start) * 1000),
+            "dependencies": deps,
+            "logs": logs,
+            "tests": {"passed": 0, "failed": 0, "total": 0, "output": ""},
+            "artifacts": [],
+            "output": "\n".join(scan_msgs),
+            "diagnosis": diag,
+        }
+
+    try:
+        py_exec = _ensure_cached_venv(deps, logs)
+    except Exception as dep_err:
+        err_str = str(dep_err)
+        logs.append(f"[error] {err_str}")
+        return {
+            "build_id": build_id,
+            "ok": False,
+            "isolation": "hardened-local-rlimit",
+            "duration_ms": round((time.time() - t_start) * 1000),
+            "dependencies": deps,
+            "logs": logs,
+            "tests": {"passed": 0, "failed": 0, "total": 0, "output": ""},
+            "artifacts": [],
+            "output": err_str,
+            "diagnosis": diagnose_traceback(err_str, files),
+        }
+
+    with tempfile.TemporaryDirectory(prefix="c7_iso_") as tmpdir:
+        for fn, content in files.items():
+            rel_clean = os.path.normpath(fn).lstrip("./\\")
+            if rel_clean.startswith(".."):
+                continue
+            dest = os.path.join(tmpdir, rel_clean)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "w", encoding="utf-8") as f:
+                f.write(content)
+
+        scrubbed_env = {
+            "PATH": os.path.dirname(py_exec) + ":/usr/local/bin:/usr/bin:/bin",
+            "HOME": tmpdir,
+            "TMPDIR": tmpdir,
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONUNBUFFERED": "1",
+        }
+
+        test_summary = {"passed": 0, "failed": 0, "total": 0, "output": ""}
+        test_files = [f for f in files if os.path.basename(f).startswith("test_") and f.endswith(".py")]
+        if run_tests and test_files:
+            logs.append(f"[test] Running unittest discovery across {len(test_files)} test file(s)...")
+            t_proc = subprocess.run(
+                [py_exec, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py", "-v"],
+                cwd=tmpdir,
+                env=scrubbed_env,
+                preexec_fn=_apply_posix_limits,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            t_out = (t_proc.stdout + "\n" + t_proc.stderr).strip()
+            ran_m = re.search(r"Ran (\d+) test", t_out)
+            fail_m = re.search(r"FAILED \((?:failures=(\d+))?(?:,\s*)?(?:errors=(\d+))?\)", t_out)
+            total_t = int(ran_m.group(1)) if ran_m else 0
+            failed_t = (int(fail_m.group(1) or 0) + int(fail_m.group(2) or 0)) if fail_m else (0 if t_proc.returncode == 0 else max(1, total_t))
+            passed_t = max(0, total_t - failed_t)
+            test_summary = {"passed": passed_t, "failed": failed_t, "total": total_t, "output": t_out[:2500]}
+            logs.append(f"[test] Passed: {passed_t}/{total_t}, Failed: {failed_t}")
+            if t_proc.returncode != 0:
+                return {
+                    "build_id": build_id,
+                    "ok": False,
+                    "isolation": "hardened-local-rlimit",
+                    "duration_ms": round((time.time() - t_start) * 1000),
+                    "dependencies": deps,
+                    "logs": logs,
+                    "tests": test_summary,
+                    "artifacts": [],
+                    "output": t_out[:4000],
+                    "diagnosis": diagnose_traceback(t_out, files),
+                }
+
+        target = os.path.join(tmpdir, os.path.normpath(entrypoint).lstrip("./\\"))
+        if not os.path.exists(target):
+            msg = f"Entrypoint {entrypoint} not found in workspace."
+            logs.append(f"[error] {msg}")
+            return {
+                "build_id": build_id,
+                "ok": False,
+                "isolation": "hardened-local-rlimit",
+                "duration_ms": round((time.time() - t_start) * 1000),
+                "dependencies": deps,
+                "logs": logs,
+                "tests": test_summary,
+                "artifacts": [],
+                "output": msg,
+                "diagnosis": None,
+            }
+
+        logs.append(f"[run] Executing {entrypoint} in scrubbed sandbox...")
+        try:
+            proc = subprocess.run(
+                [py_exec, target],
+                cwd=tmpdir,
+                env=scrubbed_env,
+                preexec_fn=_apply_posix_limits,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            combined = (proc.stdout + ("\n" + proc.stderr if proc.stderr else "")).strip() or "(No output)"
+            ok = proc.returncode == 0
+            logs.append(f"[run] Exited with code {proc.returncode}")
+            artifacts = _collect_artifacts(tmpdir, files) if ok else []
+            if artifacts:
+                logs.append(f"[artifact] Captured {len(artifacts)} output file(s): {', '.join(a['filename'] for a in artifacts)}")
+            return {
+                "build_id": build_id,
+                "ok": ok,
+                "isolation": "hardened-local-rlimit",
+                "duration_ms": round((time.time() - t_start) * 1000),
+                "dependencies": deps,
+                "logs": logs,
+                "tests": test_summary,
+                "artifacts": artifacts,
+                "output": combined[:4000],
+                "diagnosis": None if ok else diagnose_traceback(proc.stderr or combined, files),
+            }
+        except subprocess.TimeoutExpired:
+            msg = "Execution timed out (10s CPU/wall limit)."
+            logs.append(f"[error] {msg}")
+            return {
+                "build_id": build_id,
+                "ok": False,
+                "isolation": "hardened-local-rlimit",
+                "duration_ms": round((time.time() - t_start) * 1000),
+                "dependencies": deps,
+                "logs": logs,
+                "tests": test_summary,
+                "artifacts": [],
+                "output": msg,
+                "diagnosis": {"error_type": "TimeoutExpired", "message": msg, "file": entrypoint, "line": 0, "hint": "Check for infinite loops or blocking network calls."},
+            }
+
+
+def build_export_archive(files: Dict[str, str], last_report: Optional[Dict[str, Any]] = None) -> io.BytesIO:
+    """Packages workspace files + auto-generated requirements.txt, Dockerfile, .env.example & BUILD_REPORT.md."""
+    deps = extract_dependencies(files)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fn, content in files.items():
+            zf.writestr(fn.lstrip("/"), content)
+
+        if "requirements.txt" not in files:
+            zf.writestr("requirements.txt", ("\n".join(deps) + "\n") if deps else "# Standard library only\n")
+
+        if "Dockerfile" not in files:
+            entry = "main.py" if "main.py" in files else next((f for f in files if f.endswith(".py")), "main.py")
+            dockerfile = (
+                "FROM python:3.11-slim\n"
+                "WORKDIR /app\n"
+                "COPY requirements.txt .\n"
+                "RUN pip install --no-cache-dir -r requirements.txt\n"
+                "COPY . .\n"
+                "RUN useradd -m runner && chown -R runner:runner /app\n"
+                "USER runner\n"
+                f'CMD ["python", "{entry}"]\n'
+            )
+            zf.writestr("Dockerfile", dockerfile)
+
+        if ".env.example" not in files:
+            zf.writestr(".env.example", "# Add required environment variables here\nAPP_ENV=production\n")
+
+        if last_report:
+            report_md = (
+                f"# C7 Build & Test Report (`{last_report.get('build_id', 'n/a')}`)\n\n"
+                f"- **Status:** {'PASSED' if last_report.get('ok') else 'FAILED'}\n"
+                f"- **Isolation:** `{last_report.get('isolation', 'sandbox')}`\n"
+                f"- **Duration:** {last_report.get('duration_ms', 0)} ms\n"
+                f"- **Dependencies:** {', '.join(last_report.get('dependencies', [])) or 'None'}\n"
+                f"- **Tests:** {last_report.get('tests', {}).get('passed', 0)} passed / {last_report.get('tests', {}).get('total', 0)} total\n\n"
+                "## Build Logs\n```text\n" + "\n".join(last_report.get("logs", [])) + "\n```\n\n"
+                "## Output\n```text\n" + str(last_report.get("output", "")) + "\n```\n"
+            )
+            zf.writestr("BUILD_REPORT.md", report_md)
+
+    buf.seek(0)
+    return buf
 
 
 def compute_workspace_diff(base_files: Dict[str, str], current_files: Dict[str, str]) -> Dict[str, Any]:
