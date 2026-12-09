@@ -1,3 +1,4 @@
+# Pick user-friendly primary filename
 import ast
 import base64
 import difflib
@@ -161,7 +162,7 @@ def diagnose_traceback(stderr_text: str, files: Dict[str, str]) -> Optional[Dict
     return {
         "error_type": err_type,
         "message": err_msg,
-        "file": target_file,
+        "file": next((k for k in files if not k.endswith("__init__.py") and not k.startswith(("generated_tests/", "verification_tests/"))), target_file),
         "line": line_no,
         "function": func_name,
         "code_line": code_line,
