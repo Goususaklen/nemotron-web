@@ -1,0 +1,22 @@
+name: C7 V2.1 CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Compile check & Run C7 V2.1 test suite
+        run: |
+          python3 -m py_compile main.py sandbox_service.py tests/test_c7_core.py
+          python3 -m unittest discover -s tests -p "test_*.py" -v

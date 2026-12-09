@@ -29,9 +29,13 @@ STDLIB_MODULES = getattr(sys, "stdlib_module_names", set()) | {
 
 BLOCKED_CALLS = {
     ("os", "system"), ("os", "popen"), ("os", "execv"), ("os", "execl"),
+    ("os", "execve"), ("os", "spawnl"), ("os", "spawnve"),
     ("subprocess", "Popen"), ("subprocess", "run"), ("subprocess", "call"),
+    ("subprocess", "check_output"), ("subprocess", "check_call"),
     ("ctypes", "CDLL"), ("shutil", "rmtree"),
 }
+
+SENSITIVE_PATH_TOKENS = ("c7_users.db", "/etc/passwd", "/etc/shadow", "/proc/", ".env")
 
 ERROR_HINTS = {
     "ModuleNotFoundError": "Add the missing package to requirements.txt so the dependency manager installs it before execution.",
@@ -43,6 +47,7 @@ ERROR_HINTS = {
     "KeyError": "Use dict.get(key) or verify the dictionary contains the expected key.",
     "AttributeError": "Confirm the object is not None and exposes the requested method/attribute.",
     "ZeroDivisionError": "Guard the denominator against 0 before dividing.",
+    "AssertionError": "A unit test assertion failed; compare expected vs actual values in the test traceback.",
 }
 
 ARTIFACT_MIMES = {
@@ -95,7 +100,7 @@ def extract_dependencies(files: Dict[str, str]) -> List[str]:
 
 
 def static_security_scan(files: Dict[str, str]) -> Tuple[bool, List[str]]:
-    """Pre-flight AST check before local fallback execution."""
+    """Pre-flight AST security scanner blocking direct & indirect env/host-file leaks."""
     warnings: List[str] = []
     for fname, content in files.items():
         if not fname.endswith(".py"):
@@ -106,11 +111,30 @@ def static_security_scan(files: Dict[str, str]) -> Tuple[bool, List[str]]:
             return False, [f"SyntaxError in {fname} line {se.lineno}: {se.msg}"]
 
         for node in ast.walk(tree):
+            # Block `from os import environ` / `from os import getenv`
+            if isinstance(node, ast.ImportFrom) and node.module == "os":
+                for alias in node.names:
+                    if alias.name in ("environ", "environb"):
+                        return False, [f"Blocked in {fname} line {node.lineno}: importing os.{alias.name} is forbidden in sandbox."]
+
+            # Block `os.environ`
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                if node.value.id == "os" and node.attr == "environ":
-                    return False, [f"Blocked in {fname} line {node.lineno}: reading os.environ is forbidden in sandbox."]
+                if node.value.id == "os" and node.attr in ("environ", "environb"):
+                    return False, [f"Blocked in {fname} line {node.lineno}: reading os.{node.attr} is forbidden in sandbox."]
                 if (node.value.id, node.attr) in BLOCKED_CALLS:
                     warnings.append(f"Restricted call {node.value.id}.{node.attr} in {fname}:{node.lineno}")
+
+            # Block `getattr(os, "environ")`
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
+                if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and node.args[1].value in ("environ", "environb"):
+                    return False, [f"Blocked in {fname} line {node.lineno}: dynamic access to environ is forbidden in sandbox."]
+
+            # Block string literals targeting host secrets or parent traversal
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                val = node.value
+                if "../" in val or "..\\" in val or any(tok in val for tok in SENSITIVE_PATH_TOKENS):
+                    return False, [f"Blocked in {fname} line {node.lineno}: access to restricted path '{val[:40]}' is forbidden."]
+
     return True, warnings
 
 
@@ -119,10 +143,10 @@ def diagnose_traceback(stderr_text: str, files: Dict[str, str]) -> Optional[Dict
     if not stderr_text.strip():
         return None
     tb_matches = re.findall(r'File "([^"]+)", line (\d+), in ([^\n]+)', stderr_text)
-    err_match = re.search(r"^([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception)):\s*(.+)$", stderr_text, re.M)
+    err_match = re.search(r"^([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception)):\s*(.*)$", stderr_text, re.M)
 
     err_type = err_match.group(1) if err_match else "RuntimeError"
-    err_msg = err_match.group(2).strip() if err_match else stderr_text.splitlines()[-1][:240]
+    err_msg = (err_match.group(2).strip() if err_match else "") or stderr_text.splitlines()[-1][:240]
 
     target_file = ""
     line_no = 0
@@ -152,13 +176,14 @@ def diagnose_traceback(stderr_text: str, files: Dict[str, str]) -> Optional[Dict
 
 
 def _apply_posix_limits():
-    """Applies hard CPU, memory, process, and file-size ceilings to child processes."""
+    """Applies CPU, heap memory, and file-size ceilings compatible with Linux and Android Bionic."""
     try:
         resource.setrlimit(resource.RLIMIT_CPU, (8, 8))
-        mem_bytes = 256 * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
         resource.setrlimit(resource.RLIMIT_FSIZE, (5 * 1024 * 1024, 5 * 1024 * 1024))
-        resource.setrlimit(resource.RLIMIT_NPROC, (32, 32))
+        heap_bytes = 256 * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_DATA, (heap_bytes, heap_bytes))
+        if "ANDROID_ROOT" not in os.environ:
+            resource.setrlimit(resource.RLIMIT_NPROC, (32, 32))
     except Exception:
         pass
 
@@ -220,14 +245,14 @@ def _collect_artifacts(tmpdir: str, input_files: Dict[str, str]) -> List[Dict[st
     return artifacts
 
 
-def _run_remote_sandbox(entrypoint: str, files: Dict[str, str], deps: List[str]) -> Dict[str, Any]:
+def _run_remote_sandbox(entrypoint: str, files: Dict[str, str], deps: List[str], run_tests: bool) -> Dict[str, Any]:
     """Dispatches execution to an isolated external container/microVM runner service."""
     payload = json.dumps({
         "language": "python",
         "entrypoint": entrypoint,
         "files": files,
         "dependencies": deps,
-        "run_tests": True,
+        "run_tests": run_tests,
         "timeout_sec": 12,
     }).encode("utf-8")
     headers = {"Content-Type": "application/json"}
@@ -249,18 +274,7 @@ def execute_build_and_test(
     logs: List[str] = [f"[build] Starting {build_id} (entrypoint={entrypoint})"]
     deps = extract_dependencies(files)
 
-    if SANDBOX_RUNNER_URL:
-        logs.append(f"[sandbox] Dispatching to remote isolated runner: {SANDBOX_RUNNER_URL}")
-        try:
-            remote = _run_remote_sandbox(entrypoint, files, deps)
-            remote.setdefault("build_id", build_id)
-            remote["logs"] = logs + remote.get("logs", [])
-            if not remote.get("ok") and not remote.get("diagnosis"):
-                remote["diagnosis"] = diagnose_traceback(remote.get("output", ""), files)
-            return remote
-        except Exception as re_err:
-            logs.append(f"[sandbox] Remote runner unreachable ({re_err}); falling back to hardened local sandbox.")
-
+    # Stage 1: AST & Security Pre-flight (always runs first, even before remote dispatch)
     safe, scan_msgs = static_security_scan(files)
     logs.extend([f"[scan] {m}" for m in scan_msgs])
     if not safe:
@@ -268,7 +282,7 @@ def execute_build_and_test(
         return {
             "build_id": build_id,
             "ok": False,
-            "isolation": "hardened-local-rlimit",
+            "isolation": "ast-security-guard",
             "duration_ms": round((time.time() - t_start) * 1000),
             "dependencies": deps,
             "logs": logs,
@@ -278,6 +292,29 @@ def execute_build_and_test(
             "diagnosis": diag,
         }
 
+    # Stage 2: Remote Container / MicroVM Runner (if configured)
+    if SANDBOX_RUNNER_URL:
+        logs.append(f"[sandbox] Dispatching to remote isolated runner: {SANDBOX_RUNNER_URL}")
+        try:
+            remote = _run_remote_sandbox(entrypoint, files, deps, run_tests)
+            ok_flag = bool(remote.get("ok"))
+            out_str = str(remote.get("output", ""))
+            return {
+                "build_id": remote.get("build_id") or build_id,
+                "ok": ok_flag,
+                "isolation": remote.get("isolation") or "remote-container-sandbox",
+                "duration_ms": remote.get("duration_ms") or round((time.time() - t_start) * 1000),
+                "dependencies": remote.get("dependencies") or deps,
+                "logs": logs + list(remote.get("logs") or []),
+                "tests": remote.get("tests") or {"passed": 0, "failed": 0, "total": 0, "output": ""},
+                "artifacts": remote.get("artifacts") or [],
+                "output": out_str[:4000],
+                "diagnosis": None if ok_flag else (remote.get("diagnosis") or diagnose_traceback(out_str, files)),
+            }
+        except Exception as re_err:
+            logs.append(f"[sandbox] Remote runner unreachable ({re_err}); falling back to hardened local sandbox.")
+
+    # Stage 3: Dependency Resolution
     try:
         py_exec = _ensure_cached_venv(deps, logs)
     except Exception as dep_err:
@@ -314,6 +351,7 @@ def execute_build_and_test(
             "PYTHONUNBUFFERED": "1",
         }
 
+        # Stage 4: Automated Unit Tests
         test_summary = {"passed": 0, "failed": 0, "total": 0, "output": ""}
         test_files = [f for f in files if os.path.basename(f).startswith("test_") and f.endswith(".py")]
         if run_tests and test_files:
@@ -349,6 +387,22 @@ def execute_build_and_test(
                     "diagnosis": diagnose_traceback(t_out, files),
                 }
 
+        # If entrypoint itself is a test_*.py file and tests just passed, skip duplicate execution
+        if entrypoint and os.path.basename(entrypoint).startswith("test_") and test_summary["total"] > 0:
+            return {
+                "build_id": build_id,
+                "ok": True,
+                "isolation": "hardened-local-rlimit",
+                "duration_ms": round((time.time() - t_start) * 1000),
+                "dependencies": deps,
+                "logs": logs,
+                "tests": test_summary,
+                "artifacts": [],
+                "output": test_summary["output"][:4000],
+                "diagnosis": None,
+            }
+
+        # Stage 5: Execute Entrypoint
         target = os.path.join(tmpdir, os.path.normpath(entrypoint).lstrip("./\\"))
         if not os.path.exists(target):
             msg = f"Entrypoint {entrypoint} not found in workspace."

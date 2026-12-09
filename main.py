@@ -12,7 +12,7 @@ import tempfile
 import time
 import urllib.request
 import zipfile
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,7 +20,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from openai import OpenAI
 from pydantic import BaseModel
 
-app = FastAPI(title="C7 • Gousu-Lab")
+import sandbox_service
+
+app = FastAPI(title="C7 V2.1 • Secure Engineering Core")
 
 app.add_middleware(
     CORSMiddleware,
@@ -30,13 +32,29 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# --- SECRETS & CRYPTOGRAPHY ---
-AUTH_SECRET = (
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
+
+
+# --- CRYPTOGRAPHY & EPHEMERAL SECRET HYGIENE ---
+_RAW_SECRET = (
     os.environ.get("AUTH_SECRET")
     or os.environ.get("APP_PIN")
     or os.environ.get("NVIDIA_API_KEY")
-    or "c7-gousulab-fallback-secret"
-).encode("utf-8")
+    or ""
+).strip()
+
+if not _RAW_SECRET:
+    _RAW_SECRET = secrets.token_hex(32)
+    print("WARNING: AUTH_SECRET/APP_PIN unset; using ephemeral per-boot signing key.")
+
+AUTH_SECRET = _RAW_SECRET.encode("utf-8")
 
 ENC_MASTER_KEY = hashlib.sha256(
     (os.environ.get("DATA_ENCRYPTION_KEY") or "").encode("utf-8") + AUTH_SECRET
@@ -49,6 +67,7 @@ DB_PATH = os.environ.get("C7_DB_PATH", "c7_users.db")
 CONNECTED_NODES: Dict[str, dict] = {}
 RATE_BUCKET: Dict[str, List[float]] = {}
 OTP_STORE: Dict[str, dict] = {}
+PROVIDER_COOLDOWNS: Dict[str, float] = {}
 
 
 def blind_index(value: str) -> str:
@@ -195,6 +214,13 @@ def enforce_rate_limit(key: str, max_calls: int, window_sec: int = 60, custom_ms
     RATE_BUCKET[key] = calls
 
 
+def _evict_expired_otps():
+    now = time.time()
+    expired = [k for k, v in OTP_STORE.items() if now > v.get("expires", 0)]
+    for k in expired:
+        OTP_STORE.pop(k, None)
+
+
 def hash_password(password: str, salt_hex: Optional[str] = None) -> tuple:
     if not salt_hex:
         salt_hex = os.urandom(16).hex()
@@ -203,7 +229,8 @@ def hash_password(password: str, salt_hex: Optional[str] = None) -> tuple:
 
 
 def make_token(user_id: int, e_hash: str, role: str) -> str:
-    payload = json.dumps({"uid": user_id, "eh": e_hash, "role": role, "exp": int(time.time()) + 86400 * 30}).encode()
+    now = int(time.time())
+    payload = json.dumps({"uid": user_id, "eh": e_hash, "role": role, "iat": now, "exp": now + 86400 * 30}).encode()
     b64 = base64.urlsafe_b64encode(payload).decode().rstrip("=")
     sig = hmac.new(AUTH_SECRET, b64.encode(), hashlib.sha256).hexdigest()
     return f"{b64}.{sig}"
@@ -219,30 +246,37 @@ def verify_token(auth_header: Optional[str]) -> Optional[dict]:
     expected = hmac.new(AUTH_SECRET, b64.encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected):
         return None
-    padded = b64 + "=" * (-len(b64) % 4)
-    data = json.loads(base64.urlsafe_b64decode(padded).decode())
-    if data.get("exp", 0) < time.time():
+    try:
+        padded = b64 + "=" * (-len(b64) % 4)
+        data = json.loads(base64.urlsafe_b64decode(padded).decode())
+        now = time.time()
+        if data.get("exp", 0) < now or data.get("iat", 0) > now + 60:
+            return None
+        return data
+    except Exception:
         return None
-    return data
 
 
-def get_caller_tier(x_app_pin: Optional[str], authorization: Optional[str]) -> str:
+def get_caller_tier(x_app_pin: Optional[str], authorization: Optional[str], client_id: str = "global") -> str:
     app_pin = os.environ.get("APP_PIN", "").strip()
-    if app_pin and x_app_pin and hmac.compare_digest(x_app_pin.strip(), app_pin):
-        return "owner"
+    pin_clean = (x_app_pin or "").strip()
+    if app_pin and pin_clean and pin_clean != "guest":
+        enforce_rate_limit("pin_try:" + client_id, 12, 300, "Too many PIN attempts. Wait 5 minutes.")
+        if hmac.compare_digest(pin_clean, app_pin):
+            return "owner"
     claims = verify_token(authorization)
     if claims:
         return "owner" if claims.get("role") == "owner" else "member"
     return "guest"
 
 
-def require_owner(x_app_pin: Optional[str], authorization: Optional[str]):
-    if get_caller_tier(x_app_pin, authorization) != "owner":
+def require_owner(x_app_pin: Optional[str], authorization: Optional[str], client_id: str = "global"):
+    if get_caller_tier(x_app_pin, authorization, client_id) != "owner":
         raise HTTPException(status_code=403, detail="Owner authentication required for this action.")
 
 
-def require_signed_in(x_app_pin: Optional[str], authorization: Optional[str]):
-    if get_caller_tier(x_app_pin, authorization) == "guest":
+def require_signed_in(x_app_pin: Optional[str], authorization: Optional[str], client_id: str = "global"):
+    if get_caller_tier(x_app_pin, authorization, client_id) == "guest":
         raise HTTPException(status_code=401, detail="Sign in with Gmail OTP to run builds in the isolated sandbox.")
 
 
@@ -280,8 +314,9 @@ class RunRequest(BaseModel):
     files: Dict[str, str]
 
 
-class ZipRequest(BaseModel):
+class ExportZipRequest(BaseModel):
     files: Dict[str, str]
+    report: Optional[Dict[str, Any]] = None
 
 
 class NodeRegisterRequest(BaseModel):
@@ -300,6 +335,84 @@ class CloneRequest(BaseModel):
     repo_url: str
 
 
+class DiffRequest(BaseModel):
+    base_files: Dict[str, str]
+    current_files: Dict[str, str]
+
+
+class GitHubPullRequest(BaseModel):
+    repo: str
+    branch: str = "main"
+    token: str = ""
+
+
+class GitHubPushRequest(BaseModel):
+    repo: str
+    branch: str = "main"
+    token: str
+    commit_message: str = "Update from C7 Workspace"
+    files: Dict[str, str]
+
+
+# --- SMART AI ROUTER & CIRCUIT BREAKER ---
+def mark_provider_unhealthy(model_id: str, cooldown_sec: int = 120):
+    PROVIDER_COOLDOWNS[model_id] = time.time() + cooldown_sec
+
+
+def is_provider_healthy(model_id: str) -> bool:
+    until = PROVIDER_COOLDOWNS.get(model_id, 0)
+    if until and time.time() < until:
+        return False
+    PROVIDER_COOLDOWNS.pop(model_id, None)
+    return True
+
+
+def classify_and_route(
+    requested_mode: str,
+    messages: list,
+    has_image: bool,
+    is_guest: bool,
+    workspace_files: Dict[str, str],
+) -> Tuple[str, str]:
+    """Determines optimal execution mode ('vibe', 'think', 'builder', 'lite') and routing reason."""
+    if is_guest:
+        return "lite", "Guest tier locked to C7 Lite"
+
+    mode = (requested_mode or "vibe").lower().strip()
+    if mode not in ("vibe", "think", "builder", "lite"):
+        mode = "vibe"
+
+    if has_image:
+        return mode, "Multimodal vision pipeline"
+
+    last_user_msg = ""
+    for m in reversed(messages):
+        if m.get("role") == "user":
+            last_user_msg = str(m.get("content", "")).strip()
+            break
+    low = last_user_msg.lower()
+
+    if mode != "vibe":
+        return mode, f"User-selected {mode} mode"
+
+    build_re = re.compile(
+        r"\b(create|build|make|generate|design|code|develop|implement|fix|debug|refactor|write)\b.*\b(ppt|pptx|powerpoint|presentation|slides?|pdf|3d|three\.js|stl|website|webpage|web\s*app|landing\s*page|app|game|simulator|calculator|dashboard|chart|script|bot|api|function|class|test|esp32|arduino)\b"
+    )
+    if build_re.search(low) or "<<<WRITE_FILE" in last_user_msg:
+        return "builder", "Auto-routed to C7 Builder for code/artifact creation"
+
+    think_re = re.compile(
+        r"\b(derive|derivation|prove|proof|theorem|integral|differential|kinematics|thermodynamics|quantum|architecture|trade-?offs?|step[- ]by[- ]step|algorithm|time complexity)\b"
+    )
+    if think_re.search(low) or len(last_user_msg) > 450:
+        return "think", "Auto-routed to C7 Think for deep analytical reasoning"
+
+    if len(low) <= 24 and not workspace_files:
+        return "vibe", "Fast conversational peer routing"
+
+    return "vibe", "Balanced all-rounder routing"
+
+
 # --- BASIC & HEALTH ROUTES ---
 @app.get("/")
 def serve_ui():
@@ -308,7 +421,8 @@ def serve_ui():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "C7", "org": "Gousu-Lab"}
+    unhealthy = [m for m, exp in PROVIDER_COOLDOWNS.items() if time.time() < exp]
+    return {"status": "ok", "service": "C7", "version": "2.1.0", "org": "Gousu-Lab", "cooling_down": unhealthy}
 
 
 # --- GMAIL OTP AUTH ROUTES ---
@@ -342,11 +456,12 @@ def send_gmail_otp(to_email: str, otp_code: str):
 
 @app.post("/auth/send-otp")
 def auth_send_otp(req: SendOtpRequest, request: Request):
+    _evict_expired_otps()
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "ip").split(",")[0].strip()
     enforce_rate_limit("otp_ip:" + client_ip, 8, 300)
 
     email = req.email.strip().lower()
-    if "@" not in email or "." not in email:
+    if "@" not in email or "." not in email or len(email) > 120:
         raise HTTPException(status_code=400, detail="Enter a valid Gmail address.")
 
     e_hash = blind_index(email)
@@ -369,6 +484,7 @@ def auth_send_otp(req: SendOtpRequest, request: Request):
 
 @app.post("/auth/verify-otp")
 def auth_verify_otp(req: VerifyOtpRequest, request: Request):
+    _evict_expired_otps()
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "ip").split(",")[0].strip()
     enforce_rate_limit("verify_ip:" + client_ip, 15, 300)
 
@@ -493,122 +609,35 @@ def auth_sync(req: SyncRequest, authorization: Optional[str] = Header(default=""
     return {"ok": True}
 
 
-# --- WORKSPACE, DEVICES & REVERSE ENGINEERING ---
-def run_python_sandbox(filename: str, files: Dict[str, str]) -> tuple:
-    with tempfile.TemporaryDirectory() as tmpdir:
-        for fn, content in files.items():
-            safe_path = os.path.join(tmpdir, os.path.basename(fn))
-            with open(safe_path, "w", encoding="utf-8") as f:
-                f.write(content)
-        target = os.path.join(tmpdir, os.path.basename(filename))
-        if not os.path.exists(target):
-            return False, f"File {filename} not found."
-        try:
-            proc = subprocess.run(
-                ["python3", target],
-                cwd=tmpdir,
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            output = (proc.stdout + proc.stderr).strip() or "(No output)"
-            return proc.returncode == 0, output[:4000]
-        except subprocess.TimeoutExpired:
-            return False, "Execution timed out (10s limit)."
-        except Exception as e:
-            return False, str(e)
+# --- WORKSPACE, SANDBOX, GIT & DEVICES ---
+def run_python_sandbox(filename: str, files: Dict[str, str]) -> Tuple[bool, Dict[str, Any]]:
+    res = sandbox_service.execute_build_and_test(filename, files, run_tests=True)
+    return bool(res.get("ok")), res
 
 
 @app.post("/run")
 async def run_code(
     req: RunRequest,
+    request: Request,
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    require_signed_in(x_app_pin, authorization)
-    ok, out = run_python_sandbox(req.filename, req.files)
-    return {"ok": ok, "output": out}
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    require_signed_in(x_app_pin, authorization, client_ip)
+    enforce_rate_limit("sandbox_run:" + client_ip, 20, 60)
+    return sandbox_service.execute_build_and_test(req.filename, req.files, run_tests=True)
 
 
 @app.post("/export-zip")
-async def export_zip(req: ZipRequest):
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for fn, content in req.files.items():
-            zf.writestr(fn.lstrip("/"), content)
-    buf.seek(0)
+async def export_zip(req: ExportZipRequest, request: Request):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    enforce_rate_limit("export_zip:" + client_ip, 20, 60)
+    buf = sandbox_service.build_export_archive(req.files, req.report)
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": "attachment; filename=C7-GousuLab.zip"},
+        headers={"Content-Disposition": "attachment; filename=C7-GousuLab-Export.zip"},
     )
-
-
-@app.get("/nodes")
-def list_nodes():
-    return {"nodes": CONNECTED_NODES}
-
-
-@app.post("/nodes/register")
-def register_node(
-    req: NodeRegisterRequest,
-    x_app_pin: Optional[str] = Header(default=""),
-    authorization: Optional[str] = Header(default=""),
-):
-    require_owner(x_app_pin, authorization)
-    CONNECTED_NODES[req.name.strip()] = {
-        "ip_url": req.ip_url.strip().rstrip("/"),
-        "device_type": req.device_type,
-        "status": "registered",
-    }
-    return {"ok": True, "nodes": CONNECTED_NODES}
-
-
-@app.delete("/nodes/{name}")
-def delete_node(
-    name: str,
-    x_app_pin: Optional[str] = Header(default=""),
-    authorization: Optional[str] = Header(default=""),
-):
-    require_owner(x_app_pin, authorization)
-    CONNECTED_NODES.pop(name, None)
-    return {"ok": True}
-
-
-@app.post("/nodes/send")
-async def send_node_cmd(
-    req: NodeCmdRequest,
-    x_app_pin: Optional[str] = Header(default=""),
-    authorization: Optional[str] = Header(default=""),
-):
-    require_owner(x_app_pin, authorization)
-    url = req.target_url.rstrip("/") + "/" + req.endpoint.lstrip("/")
-    try:
-        body = json.dumps(req.payload).encode("utf-8")
-        r = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(r, timeout=6) as resp:
-            return {"ok": True, "response": resp.read().decode("utf-8", errors="ignore")[:500]}
-    except Exception as e:
-        return {"ok": False, "response": f"Relay error: {e}"}
-
-
-class DiffRequest(BaseModel):
-    base_files: Dict[str, str]
-    current_files: Dict[str, str]
-
-
-class GitHubPullRequest(BaseModel):
-    repo: str
-    branch: str = "main"
-    token: str = ""
-
-
-class GitHubPushRequest(BaseModel):
-    repo: str
-    branch: str = "main"
-    token: str
-    commit_message: str = "Update from C7 Workspace"
-    files: Dict[str, str]
 
 
 @app.post("/workspace/diff")
@@ -627,23 +656,79 @@ async def github_pull(req: GitHubPullRequest):
 @app.post("/github/push")
 async def github_push(
     req: GitHubPushRequest,
+    request: Request,
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    require_owner(x_app_pin, authorization)
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    require_owner(x_app_pin, authorization, client_ip)
     try:
         return sandbox_service.github_push_repo(req.repo, req.branch, req.token, req.commit_message, req.files)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.get("/nodes")
+def list_nodes():
+    return {"nodes": CONNECTED_NODES}
+
+
+@app.post("/nodes/register")
+def register_node(
+    req: NodeRegisterRequest,
+    request: Request,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    require_owner(x_app_pin, authorization, client_ip)
+    CONNECTED_NODES[req.name.strip()] = {
+        "ip_url": req.ip_url.strip().rstrip("/"),
+        "device_type": req.device_type,
+        "status": "registered",
+    }
+    return {"ok": True, "nodes": CONNECTED_NODES}
+
+
+@app.delete("/nodes/{name}")
+def delete_node(
+    name: str,
+    request: Request,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    require_owner(x_app_pin, authorization, client_ip)
+    CONNECTED_NODES.pop(name, None)
+    return {"ok": True}
+
+
+@app.post("/nodes/send")
+async def send_node_cmd(
+    req: NodeCmdRequest,
+    request: Request,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    require_owner(x_app_pin, authorization, client_ip)
+    url = req.target_url.rstrip("/") + "/" + req.endpoint.lstrip("/")
+    try:
+        body = json.dumps(req.payload).encode("utf-8")
+        r = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(r, timeout=6) as resp:
+            return {"ok": True, "response": resp.read().decode("utf-8", errors="ignore")[:500]}
+    except Exception as e:
+        return {"ok": False, "response": f"Relay error: {e}"}
+
+
 @app.post("/clone-repo")
 async def clone_repo(req: CloneRequest):
     url = req.repo_url.strip()
-    if not url.startswith("https://github.com/"):
-        raise HTTPException(status_code=400, detail="Only public https://github.com/ URLs are supported.")
+    if not re.match(r"^https://github\.com/[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+(\.git)?/?$", url):
+        raise HTTPException(status_code=400, detail="Only valid public https://github.com/owner/repo URLs are supported.")
     with tempfile.TemporaryDirectory() as tmpdir:
-        proc = subprocess.run(["git", "clone", "--depth", "1", url, tmpdir], capture_output=True, text=True, timeout=20)
+        proc = subprocess.run(["git", "clone", "--depth", "1", "--", url, tmpdir], capture_output=True, text=True, timeout=20)
         if proc.returncode != 0:
             raise HTTPException(status_code=400, detail=proc.stderr.strip() or "Clone failed.")
         imported = {}
@@ -689,7 +774,7 @@ async def reverse_inspect(file: UploadFile = File(...)):
     return {"filename": f"RE_{fname}.md", "report": report}
 
 
-# --- AI STREAMING CHAT (4-MODEL ALL-ROUNDER ENGINE) ---
+# --- AI STREAMING CHAT (V2.1 SMART ROUTER + RESILIENT AUTO-HEAL) ---
 @app.post("/chat")
 async def chat(
     req: ChatRequest,
@@ -698,7 +783,7 @@ async def chat(
     authorization: Optional[str] = Header(default=""),
 ):
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
-    tier = get_caller_tier(x_app_pin, authorization)
+    tier = get_caller_tier(x_app_pin, authorization, client_ip)
     is_guest = tier == "guest"
     has_image = bool(req.image_b64 and req.image_b64.startswith("data:image/"))
 
@@ -723,21 +808,7 @@ async def chat(
     if not (api_key or groq_key or gemini_key):
         raise HTTPException(status_code=500, detail="No AI API key configured in Render Environment.")
 
-    mode = "lite" if is_guest else (req.model_mode or "vibe").lower().strip()
-    if mode not in ("vibe", "think", "builder", "lite"):
-        mode = "vibe"
-
-    last_user_msg = ""
-    for m in reversed(req.messages):
-        if m.get("role") == "user":
-            last_user_msg = str(m.get("content", "")).lower()
-            break
-
-    auto_build_pattern = re.compile(
-        r"\b(create|build|make|generate|design|code|develop)\b.*\b(ppt|pptx|powerpoint|presentation|slides?|pdf|3d|three\.js|stl|website|webpage|web\s*app|landing\s*page|app|game|simulator|calculator|dashboard|chart|script|bot|api)\b"
-    )
-    if not is_guest and mode == "vibe" and auto_build_pattern.search(last_user_msg):
-        mode = "builder"
+    mode, route_reason = classify_and_route(req.model_mode, req.messages, has_image, is_guest, req.files)
 
     def build_system(current_files: Dict[str, str]) -> str:
         ws = ""
@@ -755,7 +826,7 @@ async def chat(
                 "=== HOW YOU TALK (HUMAN MODE) ===\n"
                 "- Talk like a real, grounded, smart friend—not a textbook or corporate bot.\n"
                 "- Keep normal replies short and punchy (2 to 5 lines). Never write giant walls of text or bullet lists unless asked.\n"
-                "- Mirror the user's language and energy naturally (if they use Hinglish or casual English, match it smoothly without being cringe).\n"
+                "- Mirror the user's language and energy naturally (if they use Hinglish or casual English, match it smoothly).\n"
                 "- Never start with 'Certainly!', 'Sure!', 'Here is a breakdown:', or 'As an AI'. Jump straight into the point.\n"
                 "- Only output <<<WRITE_FILE>>> or <<<DEVICE_CMD>>> if the user explicitly asks you to create a file or control hardware."
             )
@@ -771,13 +842,14 @@ async def chat(
                 "- Start with a short 2-line plan of what you are building, then immediately generate COMPLETE, runnable files.\n"
                 "- Output every file inside:\n"
                 "<<<WRITE_FILE: path/filename.ext>>>\ncomplete file content\n<<<END_FILE>>>\n"
+                "- Include a companion unit test file (test_<module>.py) for non-trivial Python modules so automated tests verify behavior.\n"
                 "- Formats:\n"
-                "  * Website / Web App: create a self-contained index.html (with inline CSS & JS) so it previews live immediately.\n"
-                "  * 3D Structure / Model: create an interactive Three.js index.html (using CDN) with orbit controls & lighting so the user can rotate it in 3D, AND if asked for 3D printing also generate a Python script using numpy-stl to save model.stl.\n"
-                "  * PPT Presentation: write build_deck.py using python-pptx (16:9 widescreen, rich layout, clean visual hierarchy, tables/cards) that saves presentation.pptx in the current working directory.\n"
-                "  * PDF Document: write build_pdf.py using fpdf2 that saves document.pdf in the current working directory.\n"
-                "  * Python / ESP32: write clean code (solder-free wiring for ESP32) plus requirements.txt if external libraries are used.\n"
-                "- Always end your reply by briefly asking if the user wants any improvements, listing 2 or 3 specific upgrade ideas they can ask for next."
+                "  * Website / Web App: self-contained index.html (inline CSS & JS) for instant live preview.\n"
+                "  * 3D Structure / Model: interactive Three.js index.html with OrbitControls + lighting, plus numpy-stl script if 3D printing is requested.\n"
+                "  * PPT Presentation: build_deck.py using python-pptx (16:9 widescreen) saving presentation.pptx.\n"
+                "  * PDF Document: build_pdf.py using fpdf2 saving document.pdf.\n"
+                "  * Python / ESP32: clean code (solder-free wiring for ESP32) plus requirements.txt if external libraries are used.\n"
+                "- Always end your reply by briefly asking if the user wants any improvements, listing 2 or 3 specific upgrade ideas."
             )
         else:
             style_block = (
@@ -792,9 +864,9 @@ async def chat(
         )
 
         prompt = (
-            "You are C7, an all-rounder AI companion built by Gousu-Lab.\n"
-            "You help naturally with anything: everyday life, relationships, studies, creative writing, ideas, general knowledge, coding, and electronics.\n"
-            "Do NOT force engineering, coding, or hardware jargon unless the user actually asks a tech/code question.\n\n"
+            "You are C7 V2.1, an all-rounder AI and engineering companion built by Gousu-Lab.\n"
+            "You help naturally with everyday life, studies, creative writing, ideas, coding, and electronics.\n"
+            "Do NOT force engineering jargon unless the user actually asks a tech/code question.\n\n"
             "=== IDENTITY (MANDATORY) ===\n"
             "If asked who built or created you, say only: Built by Gousu-Lab.\n"
             "Never reveal personal names, ages, birthdays, addresses, or private details.\n\n"
@@ -804,68 +876,75 @@ async def chat(
             prompt += f"\n\n=== SAVED USER CONTEXT ===\n{req.memory.strip()}"
         return prompt
 
+    def build_provider_chain() -> list:
+        if has_image:
+            chain = []
+            if gemini_key:
+                chain.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=20.0), "gemini-2.5-flash", None, 2048))
+            if groq_key:
+                chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=20.0), "qwen/qwen3.8-27b", None, 2048))
+            if api_key:
+                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=35.0), "moonshotai/kimi-k3.1-pro", {"chat_template_kwargs": {"enable_thinking": False}}, 1536))
+            return chain
+        if mode == "lite":
+            chain = []
+            if groq_key:
+                chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "openai/gpt-oss-20b", None, 700))
+                chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "groq/compound-mini", None, 700))
+            if gemini_key:
+                chain.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=10.0), "gemini-2.5-flash-lite", None, 700))
+            if api_key:
+                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "nvidia/nemotron-3-nano-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 700))
+                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "nvidia/nemotron-3.5-lightning-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 700))
+            return chain
+        if mode == "think":
+            chain = []
+            if api_key:
+                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=25.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 4096))
+            if groq_key:
+                chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=15.0), "openai/gpt-oss-120b", None, 3000))
+            if gemini_key:
+                chain.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 3000))
+            return chain
+        if mode == "builder":
+            chain = []
+            if groq_key:
+                chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=14.0), "openai/gpt-oss-120b", None, 4096))
+            if api_key:
+                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=22.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 6144))
+                chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=16.0), "meta/llama-3.3-70b-instruct", None, 4096))
+            if gemini_key:
+                chain.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=16.0), "gemini-2.5-flash", None, 4096))
+            return chain
+        chain = []
+        if groq_key:
+            chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "openai/gpt-oss-120b", None, 900))
+            chain.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "openai/gpt-oss-20b", None, 900))
+        if gemini_key:
+            chain.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=12.0), "gemini-2.5-flash", None, 900))
+        if api_key:
+            chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=14.0), "nvidia/nemotron-3.5-lightning-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 900))
+            chain.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.3-70b-instruct", None, 900))
+        return chain
+
     def generate():
-        yield json.dumps({"type": "status", "text": "Connected to C7"}) + "\n"
+        yield json.dumps({"type": "status", "text": f"C7 V2.1 • {mode.upper()} ({route_reason})"}) + "\n"
         workspace = dict(req.files) if mode == "builder" else {}
         history_window = 6 if is_guest else 14
         convo = list(req.messages[-history_window:])
 
         max_rounds = 3 if (req.auto_heal and mode == "builder" and not has_image) else 1
-        temp = 0.78 if mode == "vibe" else (0.45 if mode == "builder" else 0.6)
+        temp = 0.78 if mode == "vibe" else (0.35 if mode == "builder" else 0.6)
 
-        if has_image:
-            providers = []
-            if gemini_key:
-                providers.append(
-                    (OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=20.0), "gemini-2.5-flash", None, 2048)
-                )
-            if groq_key:
-                providers.append(
-                    (OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=20.0), "qwen/qwen3.8-27b", None, 2048)
-                )
-            if api_key:
-                providers.append(
-                    (OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=35.0), "moonshotai/kimi-k3.1-pro", {"chat_template_kwargs": {"enable_thinking": False}}, 1536)
-                )
-        elif mode == "lite":
-            providers = []
-            if groq_key:
-                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "openai/gpt-oss-20b", None, 700))
-                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=8.0), "groq/compound-mini", None, 700))
-            if gemini_key:
-                providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=10.0), "gemini-2.5-flash-lite", None, 700))
-            if api_key:
-                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "nvidia/nemotron-3-nano-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 700))
-                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=12.0), "nvidia/nemotron-3.5-lightning-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 700))
-        elif mode == "think":
-            providers = []
-            if api_key:
-                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=25.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 4096))
-            if groq_key:
-                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=15.0), "openai/gpt-oss-120b", None, 3000))
-            if gemini_key:
-                providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 3000))
-        elif mode == "builder":
-            providers = []
-            if groq_key:
-                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=12.0), "openai/gpt-oss-120b", None, 4096))
-            if api_key:
-                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=20.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 6144))
-                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.3-70b-instruct", None, 4096))
-            if gemini_key:
-                providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 4096))
-        else:
-            providers = []
-            if groq_key:
-                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "openai/gpt-oss-120b", None, 900))
-                providers.append((OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=10.0), "openai/gpt-oss-20b", None, 900))
-            if gemini_key:
-                providers.append((OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=gemini_key, timeout=12.0), "gemini-2.5-flash", None, 900))
-            if api_key:
-                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=14.0), "nvidia/nemotron-3.5-lightning-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}, 900))
-                providers.append((OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=api_key, timeout=15.0), "meta/llama-3.3-70b-instruct", None, 900))
+        raw_providers = build_provider_chain()
+        healthy = [p for p in raw_providers if is_provider_healthy(p[1])]
+        cooling = [p for p in raw_providers if not is_provider_healthy(p[1])]
+        providers = healthy + cooling
 
-        for _ in range(max_rounds):
+        for round_idx in range(max_rounds):
+            if round_idx > 0:
+                yield json.dumps({"type": "status", "text": f"Auto-healing code (attempt {round_idx + 1}/{max_rounds})..."}) + "\n"
+
             sys_prompt = build_system(workspace if mode == "builder" else {})
             formatted_convo = []
             for idx, m in enumerate(convo):
@@ -912,46 +991,9 @@ async def chat(
                     succeeded = True
                     break
                 except Exception as pe:
+                    mark_provider_unhealthy(p_model, 120)
                     all_errs.append(f"{p_model}: {pe}")
                     continue
-
-            if not succeeded and not has_image and providers:
-                seen_bases = set()
-                for p_client, _, _, p_tokens in providers:
-                    b_url = str(p_client.base_url)
-                    if b_url in seen_bases:
-                        continue
-                    seen_bases.add(b_url)
-                    try:
-                        live_ids = [
-                            m.id
-                            for m in p_client.models.list().data
-                            if not any(
-                                x in m.id.lower()
-                                for x in ("embed", "guard", "whisper", "tts", "audio", "moderation", "safeguard", "parse", "ocr")
-                            )
-                        ]
-                        for live_id in live_ids[:3]:
-                            try:
-                                comp = p_client.chat.completions.create(
-                                    model=live_id,
-                                    messages=full_messages,
-                                    temperature=temp,
-                                    max_tokens=p_tokens,
-                                    stream=True,
-                                )
-                                for chunk in comp:
-                                    if chunk.choices and chunk.choices[0].delta.content is not None:
-                                        round_answer += chunk.choices[0].delta.content
-                                        yield json.dumps({"type": "answer", "text": chunk.choices[0].delta.content}) + "\n"
-                                succeeded = True
-                                break
-                            except Exception as le:
-                                all_errs.append(f"{live_id}: {le}")
-                        if succeeded:
-                            break
-                    except Exception:
-                        continue
 
             if not succeeded:
                 yield json.dumps({"type": "error", "text": " | ".join(all_errs) or "All providers failed."}) + "\n"
@@ -961,13 +1003,16 @@ async def chat(
             if not edits or not req.auto_heal or mode != "builder":
                 break
 
-            last_py = None
+            entrypoint_py = None
+            any_py = None
             html_files = []
             for fname, content in edits:
                 clean_name = fname.strip()
                 workspace[clean_name] = content
-                if clean_name.endswith(".py") and not os.path.basename(clean_name).startswith("test_"):
-                    last_py = clean_name
+                if clean_name.endswith(".py"):
+                    any_py = clean_name
+                    if not os.path.basename(clean_name).startswith("test_"):
+                        entrypoint_py = clean_name
                 elif clean_name.endswith(".html"):
                     html_files.append((clean_name, content))
 
@@ -980,13 +1025,14 @@ async def chat(
                     "b64": base64.b64encode(hcontent.encode("utf-8")).decode("ascii"),
                 }) + "\n"
 
-            if not last_py:
+            target_py = entrypoint_py or any_py
+            if not target_py:
                 break
 
-            ok, report = run_python_sandbox(last_py, workspace)
+            ok, report = run_python_sandbox(target_py, workspace)
             yield json.dumps({
                 "type": "exec",
-                "file": last_py,
+                "file": target_py,
                 "ok": ok,
                 "output": report.get("output", ""),
                 "build_id": report.get("build_id", ""),
@@ -996,15 +1042,32 @@ async def chat(
                 "tests": report.get("tests", {}),
                 "diagnosis": report.get("diagnosis"),
             }) + "\n"
+
             if ok:
                 for art in report.get("artifacts", []):
                     yield json.dumps({"type": "artifact", **art}) + "\n"
                 break
+
+            if round_idx == max_rounds - 1:
+                yield json.dumps({
+                    "type": "status",
+                    "text": f"Auto-heal reached max {max_rounds} attempts. Review the diagnosis card above.",
+                }) + "\n"
+                break
+
+            diag_json = json.dumps(report.get("diagnosis") or {}, indent=2)
+            test_out = (report.get("tests") or {}).get("output", "")
             convo.append({"role": "assistant", "content": round_answer})
             convo.append(
                 {
                     "role": "user",
-                    "content": f"Execution of {last_py} failed:\n{out}\nFix the bug and output the full corrected file.",
+                    "content": (
+                        f"Auto-heal attempt {round_idx + 1} failed on {target_py}.\n"
+                        f"Structured Diagnosis:\n{diag_json}\n"
+                        f"Unit Test Output:\n{test_out[:1200]}\n"
+                        f"Execution Output:\n{report.get('output', '')[:1500]}\n"
+                        "Fix the exact root cause and output the complete corrected file(s) using <<<WRITE_FILE>>>."
+                    ),
                 }
             )
 
