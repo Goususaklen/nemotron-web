@@ -520,10 +520,131 @@
     .d-add { color: #34d399; }
     .d-del { color: #f87171; }
     .d-hunk { color: #8ab4f8; }
+  
+    /* --- HUMAN-CRAFTED THEMES (NO AI SLOP) --- */
+    :root, [data-theme="hardware"] {
+      --bg: #141413;
+      --panel: #1a1a18;
+      --surface: #21211e;
+      --surface-2: #2a2a26;
+      --topbar-bg: rgba(20, 20, 19, 0.92);
+      --border: rgba(236, 234, 228, 0.10);
+      --border-strong: rgba(236, 234, 228, 0.18);
+      --text: #eceae4;
+      --text-dim: #c8c5bc;
+      --muted: #8a877f;
+      --gemini-blue: #ff5722;
+      --gemini-tint: rgba(255, 87, 34, 0.14);
+      --accent-fg: #141413;
+      --emerald: #3fb97a;
+      --red: #e5534b;
+      --radius-ui: 7px;
+      --code-bg: #10100f;
+    }
+
+    [data-theme="graphite"] {
+      --bg: #0f1012;
+      --panel: #15171a;
+      --surface: #1b1e23;
+      --surface-2: #242830;
+      --topbar-bg: rgba(15, 16, 18, 0.92);
+      --border: rgba(242, 242, 243, 0.08);
+      --border-strong: rgba(242, 242, 243, 0.16);
+      --text: #f2f2f3;
+      --text-dim: #c9ccd1;
+      --muted: #848a94;
+      --gemini-blue: #f2f2f3;
+      --gemini-tint: rgba(242, 242, 243, 0.11);
+      --accent-fg: #0f1012;
+      --emerald: #34d399;
+      --red: #f87171;
+      --radius-ui: 8px;
+      --code-bg: #0b0c0e;
+    }
+
+    [data-theme="paper"] {
+      --bg: #f7f5f0;
+      --panel: #efece6;
+      --surface: #ffffff;
+      --surface-2: #e7e3da;
+      --topbar-bg: rgba(247, 245, 240, 0.94);
+      --border: rgba(26, 25, 24, 0.11);
+      --border-strong: rgba(26, 25, 24, 0.22);
+      --text: #1a1918;
+      --text-dim: #3d3a36;
+      --muted: #706b63;
+      --gemini-blue: #c84b31;
+      --gemini-tint: rgba(200, 75, 49, 0.12);
+      --accent-fg: #ffffff;
+      --emerald: #1f7a4c;
+      --red: #b91c1c;
+      --radius-ui: 8px;
+      --code-bg: #ece8df;
+    }
+
+    .topbar { background: var(--topbar-bg) !important; }
+    .ai-orb {
+      animation: none !important;
+      box-shadow: none !important;
+      background: var(--gemini-blue) !important;
+      border-radius: 2px !important;
+    }
+    .icon-btn, .ws-btn, .modal-box, .code-wrap, .drawer {
+      border-radius: var(--radius-ui);
+    }
+    .code-wrap { background: var(--code-bg); border: 1px solid var(--border-strong); }
+    .code-hdr { background: var(--panel); border-bottom: 1px solid var(--border); color: var(--muted); }
+    .code-pre { color: var(--text); }
+    .ai-body hr { border-top: 1px solid var(--border-strong) !important; }
+    [data-theme="paper"] .modal-bg,
+    [data-theme="paper"] .drawer-bg { background: rgba(26, 25, 24, 0.35); }
+    [data-theme="paper"] .send-btn,
+    [data-theme="graphite"] .send-btn,
+    [data-theme="hardware"] .send-btn {
+      background: var(--gemini-blue) !important;
+      color: var(--accent-fg) !important;
+      box-shadow: none !important;
+    }
+
+    /* --- SETTINGS THEME PICKER --- */
+    .theme-grid { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .theme-card {
+      width: 100%;
+      text-align: left;
+      padding: 12px;
+      border-radius: var(--radius-ui);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .theme-card.active {
+      border-color: var(--gemini-blue);
+      background: var(--gemini-tint);
+    }
+    .theme-meta strong { display: block; font-size: 14px; font-weight: 600; }
+    .theme-meta span { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .theme-swatches { display: flex; gap: 5px; flex-shrink: 0; }
+    .theme-dot {
+      width: 16px; height: 16px;
+      border-radius: 3px;
+      border: 1px solid rgba(128,128,128,0.35);
+    }
   </style>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <script>
+    (function(){
+      var t = localStorage.getItem("c7_theme") || "hardware";
+      document.documentElement.setAttribute("data-theme", t);
+    })();
+  </script>
 </head>
 <body>
 
@@ -664,8 +785,55 @@
       <div style="margin-top:auto; padding-top:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:6px;">
         <button type="button" class="nav-item" onclick="newChat()"><span>+ New Chat</span></button>
         <button type="button" class="nav-item" onclick="toggleDrawer(false); openAuthModal();"><span>Account &amp; Sync</span></button>
+      <button type="button" class="nav-item" onclick="toggleDrawer(false); openSettingsModal();"><span>Settings &amp; Theme</span></button>
       </div>
     </nav>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div class="modal-bg" id="settingsModal" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+        <strong style="font-size:15px;">Settings &amp; Appearance</strong>
+        <button type="button" class="ws-btn" onclick="document.getElementById('settingsModal').classList.remove('open')">✕</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted);">Choose a studio theme for C7. Saved automatically on this device.</div>
+      <div class="theme-grid">
+        <button type="button" class="theme-card" data-theme-pick="hardware" onclick="setC7Theme('hardware')">
+          <div class="theme-meta">
+            <strong>Hardware Studio</strong>
+            <span>Matte charcoal, stone surfaces, signal orange</span>
+          </div>
+          <div class="theme-swatches">
+            <span class="theme-dot" style="background:#141413;"></span>
+            <span class="theme-dot" style="background:#21211e;"></span>
+            <span class="theme-dot" style="background:#ff5722;"></span>
+          </div>
+        </button>
+        <button type="button" class="theme-card" data-theme-pick="graphite" onclick="setC7Theme('graphite')">
+          <div class="theme-meta">
+            <strong>Swiss Graphite</strong>
+            <span>Deep neutral zinc, monochrome bone-white</span>
+          </div>
+          <div class="theme-swatches">
+            <span class="theme-dot" style="background:#0f1012;"></span>
+            <span class="theme-dot" style="background:#1b1e23;"></span>
+            <span class="theme-dot" style="background:#f2f2f3;"></span>
+          </div>
+        </button>
+        <button type="button" class="theme-card" data-theme-pick="paper" onclick="setC7Theme('paper')">
+          <div class="theme-meta">
+            <strong>Warm Paper</strong>
+            <span>Alabaster notebook light, ink &amp; terracotta</span>
+          </div>
+          <div class="theme-swatches">
+            <span class="theme-dot" style="background:#f7f5f0;"></span>
+            <span class="theme-dot" style="background:#ffffff;"></span>
+            <span class="theme-dot" style="background:#c84b31;"></span>
+          </div>
+        </button>
+      </div>
+    </div>
   </div>
 
   <!-- AUTH MODAL -->
@@ -1740,6 +1908,23 @@ window.addEventListener("error", function(e) {
       };
     }
 
+  </script>
+  <script>
+    function setC7Theme(name) {
+      const valid = ["hardware", "graphite", "paper"];
+      const theme = valid.includes(name) ? name : "hardware";
+      document.documentElement.setAttribute("data-theme", theme);
+      localStorage.setItem("c7_theme", theme);
+      document.querySelectorAll("[data-theme-pick]").forEach(btn => {
+        btn.classList.toggle("active", btn.getAttribute("data-theme-pick") === theme);
+      });
+    }
+    function openSettingsModal() {
+      setC7Theme(localStorage.getItem("c7_theme") || "hardware");
+      const m = document.getElementById("settingsModal");
+      if (m) m.classList.add("open");
+    }
+    setC7Theme(localStorage.getItem("c7_theme") || "hardware");
   </script>
 </body>
 </html>
