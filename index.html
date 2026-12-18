@@ -521,6 +521,9 @@
     .d-del { color: #f87171; }
     .d-hunk { color: #8ab4f8; }
   </style>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 </head>
 <body>
 
@@ -845,30 +848,24 @@
       e.target.value = "";
     }
 
+    function renderMathNow(el) {
+      if (window.renderMathInElement && el) {
+        try {
+          window.renderMathInElement(el, {
+            delimiters: [
+              { left: "$$", right: "$$", display: true },
+              { left: "$", right: "$", display: false }
+            ],
+            throwOnError: false,
+            ignoredTags: ["script", "noscript", "style", "textarea", "pre", "code"]
+          });
+        } catch (_) {}
+      }
+    }
+
     function formatMarkdown(text) {
       const cleanText = text.replace(/<<<WRITE_FILE:[\s\S]*?<<<END_FILE>>>/g, "").replace(/<<<WRITE_FILE:[\s\S]*$/g, "").trim();
       const escHtml = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-      const formatMath = expr => {
-        let m = expr
-          .replace(/\\circ/g, "°")
-          .replace(/\\times/g, "×")
-          .replace(/\\cdot/g, "·")
-          .replace(/\\pm/g, "±")
-          .replace(/\\approx/g, "≈")
-          .replace(/\\leq?/g, "≤")
-          .replace(/\\geq?/g, "≥")
-          .replace(/\\neq/g, "≠")
-          .replace(/\\alpha/g, "α").replace(/\\beta/g, "β").replace(/\\theta/g, "θ")
-          .replace(/\\pi/g, "π").replace(/\\Delta/g, "Δ").replace(/\\mu/g, "μ")
-          .replace(/\\omega/g, "ω").replace(/\\lambda/g, "λ").replace(/\\sigma/g, "σ");
-        m = escHtml(m)
-          .replace(/\^\{([^}]+)\}/g, "<sup>$1</sup>")
-          .replace(/\^([a-zA-Z0-9°+-]+)/g, "<sup>$1</sup>")
-          .replace(/_\{([^}]+)\}/g, "<sub>$1</sub>")
-          .replace(/_([a-zA-Z0-9]+)/g, "<sub>$1</sub>");
-        return `<span class="math-inline" style="font-family:var(--mono,monospace);font-size:0.95em;">${m}</span>`;
-      };
 
       const inlineFmt = raw => {
         const slots = [];
@@ -876,8 +873,13 @@
           slots.push(`<code>${escHtml(code)}</code>`);
           return `\x00C${slots.length - 1}\x00`;
         });
-        s = s.replace(/\$([^\$\n]+?)\$/g, (_, math) => {
-          slots.push(formatMath(math.trim()));
+        // Protect $$...$$ and $...$ so bold/italic regex never breaks LaTeX underscores or *
+        s = s.replace(/\$\$([\s\S]+?)\$\$/g, match => {
+          slots.push(escHtml(match));
+          return `\x00C${slots.length - 1}\x00`;
+        });
+        s = s.replace(/\$([^\$\n]+?)\$/g, match => {
+          slots.push(escHtml(match));
           return `\x00C${slots.length - 1}\x00`;
         });
         s = escHtml(s)
@@ -977,6 +979,7 @@
         }
         chatBox.appendChild(row);
       });
+      renderMathNow(chatBox);
       chatBox.scrollTop = chatBox.scrollHeight;
     }
 
@@ -1184,6 +1187,7 @@ window.addEventListener("error", function(e) {
         if (dirtyAnswer) {
           dirtyAnswer = false;
           bodyEl.innerHTML = formatMarkdown(fullAnswer);
+            renderMathNow(bodyEl);
         }
         chatBox.scrollTop = chatBox.scrollHeight;
       }
