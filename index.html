@@ -635,6 +635,106 @@
       border-radius: 3px;
       border: 1px solid rgba(128,128,128,0.35);
     }
+  
+    /* --- MOBILE PERFORMANCE & MULTI-CHAT DRAWER --- */
+    #chatBox > div {
+      content-visibility: auto;
+      contain-intrinsic-size: auto 96px;
+    }
+    .threads-sec {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+      min-height: 0;
+    }
+    .threads-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .thread-new-btn {
+      padding: 4px 9px;
+      border-radius: var(--radius-ui, 7px);
+      border: 1px solid var(--border-strong);
+      background: var(--gemini-tint);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .thread-search {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: var(--radius-ui, 7px);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    .thread-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      overflow-y: auto;
+      max-height: 44dvh;
+      padding-right: 2px;
+    }
+    .thread-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 8px 9px;
+      border-radius: var(--radius-ui, 7px);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-dim);
+      cursor: pointer;
+      text-align: left;
+    }
+    .thread-item:hover { background: var(--surface); }
+    .thread-item.active {
+      background: var(--surface);
+      border-color: var(--gemini-blue);
+      color: var(--text);
+    }
+    .thread-main { min-width: 0; flex: 1; }
+    .thread-title {
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .thread-meta { font-size: 11px; color: var(--muted); margin-top: 1px; }
+    .thread-acts { display: flex; gap: 3px; flex-shrink: 0; }
+    .thread-act {
+      width: 24px; height: 24px;
+      border-radius: 5px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .thread-act:hover { background: var(--surface-2); color: var(--text); }
+    .backup-row {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+    }
+    .backup-row button { flex: 1; }
   </style>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
@@ -786,6 +886,14 @@
         <button type="button" class="nav-item" onclick="newChat()"><span>+ New Chat</span></button>
         <button type="button" class="nav-item" onclick="toggleDrawer(false); openAuthModal();"><span>Account &amp; Sync</span></button>
       <button type="button" class="nav-item" onclick="toggleDrawer(false); openSettingsModal();"><span>Settings &amp; Theme</span></button>
+      <div class="threads-sec">
+        <div class="threads-hdr">
+          <span>Chat History</span>
+          <button type="button" class="thread-new-btn" onclick="startNewThread(); toggleDrawer(false);">+ New</button>
+        </div>
+        <input type="text" id="threadSearch" class="thread-search" placeholder="Search chats..." oninput="renderThreadList()">
+        <div class="thread-list" id="threadList"></div>
+      </div>
       </div>
     </nav>
   </div>
@@ -832,6 +940,11 @@
             <span class="theme-dot" style="background:#c84b31;"></span>
           </div>
         </button>
+      </div>
+      <div class="backup-row">
+        <button type="button" class="ws-btn" onclick="exportThreadsJson()">Export Chats</button>
+        <button type="button" class="ws-btn" onclick="document.getElementById('importThreadsInput').click()">Import Chats</button>
+        <input type="file" id="importThreadsInput" accept=".json" style="display:none" onchange="importThreadsJson(this.files[0]); this.value='';">
       </div>
     </div>
   </div>
@@ -1337,7 +1450,7 @@ window.addEventListener("error", function(e) {
       const thinkEl = aiDiv.querySelector(".think-box");
       const bodyEl = aiDiv.querySelector(".ai-body");
 
-      let fullAnswer = "";
+      let fullAnswer = ""; let _lastStreamRender = 0;
       let fullThink = "";
       let hadError = false;
       let renderScheduled = false;
@@ -1354,8 +1467,11 @@ window.addEventListener("error", function(e) {
         }
         if (dirtyAnswer) {
           dirtyAnswer = false;
-          bodyEl.innerHTML = formatMarkdown(fullAnswer);
-            renderMathNow(bodyEl);
+          const _nowTs = performance.now();
+          if (_nowTs - _lastStreamRender > 85) {
+            _lastStreamRender = _nowTs;
+            bodyEl.innerHTML = formatMarkdown(fullAnswer);
+          }
         }
         chatBox.scrollTop = chatBox.scrollHeight;
       }
@@ -1371,7 +1487,7 @@ window.addEventListener("error", function(e) {
         const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
         if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
 
-        const apiMessages = history.map(m => ({ role: m.role, content: m.content }));
+        const apiMessages = history.slice(-14).map(m => ({ role: m.role, content: m.content }));
         const res = await fetch("/chat", {
           method: "POST",
           headers: hdrs,
@@ -1439,6 +1555,10 @@ window.addEventListener("error", function(e) {
         }
 
         flushStreamFrame();
+        if (typeof bodyEl !== "undefined" && bodyEl && fullAnswer.trim()) {
+          bodyEl.innerHTML = formatMarkdown(fullAnswer);
+          if (typeof renderMathNow === "function") renderMathNow(bodyEl);
+        }
         parseAndApplyFiles(fullAnswer, true);
         if (fullAnswer.trim()) {
           history.push({ role: "assistant", content: fullAnswer });
@@ -1446,6 +1566,7 @@ window.addEventListener("error", function(e) {
           bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">Stream closed with 0 tokens. Check Render deploy status or API keys.</p>`;
         }
         localStorage.setItem("c7_history", JSON.stringify(history.slice(-40)));
+        if (typeof saveActiveThread === "function") saveActiveThread();
         document.getElementById("msgCountBadge").textContent = history.length;
         if (authToken) syncAccountNow(true);
       } catch (err) {
@@ -1925,6 +2046,197 @@ window.addEventListener("error", function(e) {
       if (m) m.classList.add("open");
     }
     setC7Theme(localStorage.getItem("c7_theme") || "hardware");
+  </script>
+  <script>
+    const C7_THREADS_KEY = "c7_threads_v1";
+    const C7_ACTIVE_KEY = "c7_active_thread_v1";
+    let c7Threads = [];
+    let activeThreadId = localStorage.getItem(C7_ACTIVE_KEY) || "";
+
+    function _makeThreadId() {
+      return "t_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+    }
+
+    function _threadTitleFrom(msgs) {
+      const first = (msgs || []).find(m => m.role === "user" && m.content && m.content.trim());
+      if (!first) return "New Chat";
+      const clean = first.content.replace(/\s+/g, " ").trim();
+      return clean.length > 36 ? clean.slice(0, 36) + "…" : clean;
+    }
+
+    function _persistThreads() {
+      // Keep max 30 threads, pinned first, to stay well inside mobile localStorage limits
+      c7Threads.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+      c7Threads = c7Threads.slice(0, 30);
+      try {
+        localStorage.setItem(C7_THREADS_KEY, JSON.stringify(c7Threads));
+        localStorage.setItem(C7_ACTIVE_KEY, activeThreadId);
+      } catch (_) {
+        c7Threads = c7Threads.slice(0, 15);
+        try { localStorage.setItem(C7_THREADS_KEY, JSON.stringify(c7Threads)); } catch (__) {}
+      }
+    }
+
+    function initThreads() {
+      try {
+        c7Threads = JSON.parse(localStorage.getItem(C7_THREADS_KEY) || "[]");
+        if (!Array.isArray(c7Threads)) c7Threads = [];
+      } catch (_) { c7Threads = []; }
+
+      if (!c7Threads.length) {
+        const id = _makeThreadId();
+        c7Threads.push({
+          id,
+          title: _threadTitleFrom(history),
+          pinned: false,
+          updatedAt: Date.now(),
+          messages: (history || []).slice(-40),
+        });
+        activeThreadId = id;
+        _persistThreads();
+      } else if (!c7Threads.some(t => t.id === activeThreadId)) {
+        activeThreadId = c7Threads[0].id;
+        history = (c7Threads[0].messages || []).slice();
+        localStorage.setItem("c7_history", JSON.stringify(history));
+        if (typeof renderChat === "function") renderChat();
+      }
+      renderThreadList();
+    }
+
+    function saveActiveThread() {
+      let t = c7Threads.find(x => x.id === activeThreadId);
+      if (!t) {
+        t = { id: _makeThreadId(), title: "New Chat", pinned: false, updatedAt: Date.now(), messages: [] };
+        c7Threads.unshift(t);
+        activeThreadId = t.id;
+      }
+      t.messages = (history || []).slice(-40);
+      t.title = _threadTitleFrom(t.messages);
+      t.updatedAt = Date.now();
+      _persistThreads();
+      renderThreadList();
+    }
+
+    function startNewThread() {
+      if (history && history.length) saveActiveThread();
+      const id = _makeThreadId();
+      c7Threads.unshift({ id, title: "New Chat", pinned: false, updatedAt: Date.now(), messages: [] });
+      activeThreadId = id;
+      history = [];
+      localStorage.setItem("c7_history", "[]");
+      _persistThreads();
+      if (typeof renderChat === "function") renderChat();
+      renderThreadList();
+    }
+
+    function switchThread(id) {
+      if (id === activeThreadId) { toggleDrawer(false); return; }
+      if (history && history.length) saveActiveThread();
+      const target = c7Threads.find(t => t.id === id);
+      if (!target) return;
+      activeThreadId = target.id;
+      history = (target.messages || []).slice();
+      localStorage.setItem("c7_history", JSON.stringify(history));
+      localStorage.setItem(C7_ACTIVE_KEY, activeThreadId);
+      if (typeof renderChat === "function") renderChat();
+      renderThreadList();
+      toggleDrawer(false);
+    }
+
+    function togglePinThread(id, ev) {
+      ev.stopPropagation();
+      const t = c7Threads.find(x => x.id === id);
+      if (!t) return;
+      t.pinned = !t.pinned;
+      _persistThreads();
+      renderThreadList();
+    }
+
+    function deleteThread(id, ev) {
+      ev.stopPropagation();
+      c7Threads = c7Threads.filter(x => x.id !== id);
+      if (activeThreadId === id) {
+        if (c7Threads.length) {
+          activeThreadId = c7Threads[0].id;
+          history = (c7Threads[0].messages || []).slice();
+        } else {
+          const nid = _makeThreadId();
+          c7Threads.push({ id: nid, title: "New Chat", pinned: false, updatedAt: Date.now(), messages: [] });
+          activeThreadId = nid;
+          history = [];
+        }
+        localStorage.setItem("c7_history", JSON.stringify(history));
+        if (typeof renderChat === "function") renderChat();
+      }
+      _persistThreads();
+      renderThreadList();
+    }
+
+    function renderThreadList() {
+      const box = document.getElementById("threadList");
+      if (!box) return;
+      const q = (document.getElementById("threadSearch")?.value || "").trim().toLowerCase();
+      const items = c7Threads.filter(t => {
+        if (!q) return true;
+        if ((t.title || "").toLowerCase().includes(q)) return true;
+        return (t.messages || []).some(m => (m.content || "").toLowerCase().includes(q));
+      });
+      if (!items.length) {
+        box.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px;">No matching chats.</div>';
+        return;
+      }
+      box.innerHTML = items.map(t => {
+        const safeTitle = (t.title || "New Chat").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+        const count = (t.messages || []).length;
+        const activeCls = t.id === activeThreadId ? " active" : "";
+        const pinIcon = t.pinned ? "★" : "☆";
+        return `<div class="thread-item${activeCls}" onclick="switchThread('${t.id}')">
+          <div class="thread-main">
+            <div class="thread-title">${safeTitle}</div>
+            <div class="thread-meta">${count} msg${count === 1 ? "" : "s"}</div>
+          </div>
+          <div class="thread-acts">
+            <button type="button" class="thread-act" title="Pin" onclick="togglePinThread('${t.id}', event)">${pinIcon}</button>
+            <button type="button" class="thread-act" title="Delete" onclick="deleteThread('${t.id}', event)">✕</button>
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    function exportThreadsJson() {
+      if (history && history.length) saveActiveThread();
+      const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), threads: c7Threads }, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "c7-chats-backup.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    }
+
+    function importThreadsJson(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(reader.result);
+          const imported = Array.isArray(data) ? data : (Array.isArray(data.threads) ? data.threads : []);
+          if (!imported.length) return alert("No valid chats found in file.");
+          const existingIds = new Set(c7Threads.map(t => t.id));
+          imported.forEach(t => {
+            if (t && Array.isArray(t.messages)) {
+              const id = existingIds.has(t.id) ? _makeThreadId() : (t.id || _makeThreadId());
+              c7Threads.push({ id, title: t.title || _threadTitleFrom(t.messages), pinned: !!t.pinned, updatedAt: t.updatedAt || Date.now(), messages: t.messages.slice(-40) });
+            }
+          });
+          _persistThreads();
+          renderThreadList();
+          alert("Chats imported successfully!");
+        } catch (_) { alert("Invalid backup JSON file."); }
+      };
+      reader.readAsText(file);
+    }
+
+    initThreads();
   </script>
 </body>
 </html>
