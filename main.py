@@ -1227,3 +1227,121 @@ async def chat(
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+# --- CLOUD CHAT THREAD SYNC (TURSO + SQLITE FALLBACK) ---
+import json as _c7_json
+import time as _c7_time
+from urllib import request as _c7_urlreq
+from fastapi import Request as _C7SyncRequest
+
+def _c7_threads_db(sql: str, params: tuple = ()):
+    if TURSO_URL and TURSO_TOKEN:
+        args = []
+        for p in params:
+            if p is None:
+                args.append({"type": "null"})
+            elif isinstance(p, int):
+                args.append({"type": "integer", "value": str(p)})
+            else:
+                args.append({"type": "text", "value": str(p)})
+        payload = {
+            "requests": [
+                {"type": "execute", "stmt": {"sql": sql, "args": args}},
+                {"type": "close"},
+            ]
+        }
+        req = _c7_urlreq.Request(
+            f"{TURSO_URL}/v2/pipeline",
+            data=_c7_json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {TURSO_TOKEN}",
+                "Content-Type": "application/json",
+            },
+        )
+        with _c7_urlreq.urlopen(req, timeout=10) as r:
+            data = _c7_json.loads(r.read().decode("utf-8"))
+        res = (data.get("results") or [{}])[0]
+        if res.get("type") == "error":
+            raise RuntimeError(res.get("error", {}).get("message", "Turso threads error"))
+        rows = res.get("response", {}).get("result", {}).get("rows", [])
+        return [[c.get("value") for c in row] for row in rows]
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cur = conn.execute(sql, params)
+        rows = cur.fetchall()
+        conn.commit()
+        return rows
+    finally:
+        conn.close()
+
+def _c7_ensure_threads_table():
+    _c7_threads_db(
+        "CREATE TABLE IF NOT EXISTS user_threads ("
+        "user_key TEXT PRIMARY KEY, "
+        "threads_json TEXT NOT NULL, "
+        "updated_at INTEGER NOT NULL)"
+    )
+
+def _c7_sync_user_key(request: _C7SyncRequest) -> str:
+    claims = verify_token(request.headers.get("authorization"))
+    if not claims:
+        raise HTTPException(status_code=401, detail="Sign in required for cloud chat sync.")
+    uid = (
+        claims.get("uid")
+        or claims.get("user_id")
+        or claims.get("sub")
+        or claims.get("id")
+        or claims.get("e_hash")
+    )
+    if not uid:
+        raise HTTPException(status_code=401, detail="Invalid session token.")
+    return f"u_{uid}"
+
+@app.get("/api/threads")
+async def api_get_threads(request: _C7SyncRequest):
+    ukey = _c7_sync_user_key(request)
+    _c7_ensure_threads_table()
+    rows = _c7_threads_db(
+        "SELECT threads_json, updated_at FROM user_threads WHERE user_key = ?",
+        (ukey,),
+    )
+    if not rows or not rows[0][0]:
+        return {"threads": [], "updated_at": 0}
+    try:
+        threads = _c7_json.loads(rows[0][0])
+    except Exception:
+        threads = []
+    return {
+        "threads": threads if isinstance(threads, list) else [],
+        "updated_at": int(rows[0][1] or 0),
+    }
+
+@app.post("/api/threads/sync")
+async def api_sync_threads(request: _C7SyncRequest):
+    ukey = _c7_sync_user_key(request)
+    body = await request.json()
+    threads = body.get("threads", [])
+    if not isinstance(threads, list):
+        raise HTTPException(status_code=400, detail="threads must be a list")
+    trimmed = []
+    for t in threads[:30]:
+        if isinstance(t, dict) and isinstance(t.get("messages"), list):
+            trimmed.append({
+                "id": str(t.get("id", ""))[:64],
+                "title": str(t.get("title", "New Chat"))[:80],
+                "pinned": bool(t.get("pinned", False)),
+                "updatedAt": int(t.get("updatedAt") or 0),
+                "messages": t["messages"][-40:],
+            })
+    raw = _c7_json.dumps(trimmed, ensure_ascii=False)
+    if len(raw.encode("utf-8")) > 350_000:
+        trimmed = trimmed[:15]
+        raw = _c7_json.dumps(trimmed, ensure_ascii=False)
+    now_ms = int(_c7_time.time() * 1000)
+    _c7_ensure_threads_table()
+    _c7_threads_db(
+        "INSERT OR REPLACE INTO user_threads (user_key, threads_json, updated_at) VALUES (?, ?, ?)",
+        (ukey, raw, now_ms),
+    )
+    return {"ok": True, "count": len(trimmed), "updated_at": now_ms}

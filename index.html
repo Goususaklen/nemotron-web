@@ -942,6 +942,7 @@
         </button>
       </div>
       <div class="backup-row">
+        <button type="button" class="ws-btn" id="cloudSyncBtn" onclick="syncCloudNow()">Cloud Sync</button>
         <button type="button" class="ws-btn" onclick="exportThreadsJson()">Export Chats</button>
         <button type="button" class="ws-btn" onclick="document.getElementById('importThreadsInput').click()">Import Chats</button>
         <input type="file" id="importThreadsInput" accept=".json" style="display:none" onchange="importThreadsJson(this.files[0]); this.value='';">
@@ -2237,6 +2238,102 @@ window.addEventListener("error", function(e) {
     }
 
     initThreads();
+  </script>
+  <script>
+    let _cloudSyncTimer = null;
+
+    function _getSyncToken() {
+      return localStorage.getItem("c7_token") || (typeof authToken === "string" ? authToken : "");
+    }
+
+    async function pushCloudThreads() {
+      const tok = _getSyncToken();
+      if (!tok || typeof c7Threads === "undefined") return false;
+      try {
+        const res = await fetch("/api/threads/sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + tok,
+          },
+          body: JSON.stringify({ threads: c7Threads }),
+        });
+        return res.ok;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function scheduleCloudSync() {
+      if (!_getSyncToken()) return;
+      clearTimeout(_cloudSyncTimer);
+      _cloudSyncTimer = setTimeout(() => { pushCloudThreads(); }, 1200);
+    }
+
+    async function pullCloudThreads(showFeedback) {
+      const tok = _getSyncToken();
+      if (!tok || typeof c7Threads === "undefined") {
+        if (showFeedback) alert("Sign in via Account & Sync to enable Turso cloud sync.");
+        return false;
+      }
+      try {
+        const res = await fetch("/api/threads", {
+          headers: { "Authorization": "Bearer " + tok },
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        const remote = Array.isArray(data.threads) ? data.threads : [];
+        const byId = new Map();
+        c7Threads.forEach(t => { if (t && t.id) byId.set(t.id, t); });
+        let changed = false;
+        remote.forEach(rt => {
+          if (!rt || !rt.id || !Array.isArray(rt.messages)) return;
+          const local = byId.get(rt.id);
+          if (!local || (rt.updatedAt || 0) > (local.updatedAt || 0)) {
+            byId.set(rt.id, rt);
+            changed = true;
+          }
+        });
+        if (changed) {
+          c7Threads = Array.from(byId.values());
+          _origPersistThreads();
+          const cur = c7Threads.find(t => t.id === activeThreadId) || c7Threads[0];
+          if (cur && (!history.length || cur.id === activeThreadId)) {
+            activeThreadId = cur.id;
+            history = (cur.messages || []).slice();
+            localStorage.setItem("c7_history", JSON.stringify(history));
+            if (typeof renderChat === "function") renderChat();
+          }
+          if (typeof renderThreadList === "function") renderThreadList();
+        } else if (c7Threads.length && !remote.length) {
+          await pushCloudThreads();
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    async function syncCloudNow() {
+      const btn = document.getElementById("cloudSyncBtn");
+      if (btn) btn.textContent = "Syncing...";
+      const okPull = await pullCloudThreads(true);
+      const okPush = okPull ? await pushCloudThreads() : false;
+      if (btn) {
+        btn.textContent = okPush ? "Synced ✓" : "Cloud Sync";
+        setTimeout(() => { btn.textContent = "Cloud Sync"; }, 1800);
+      }
+    }
+
+    if (typeof _persistThreads === "function") {
+      window._origPersistThreads = _persistThreads;
+      _persistThreads = function() {
+        window._origPersistThreads();
+        scheduleCloudSync();
+      };
+    }
+
+    setTimeout(() => { pullCloudThreads(false); }, 600);
   </script>
 </body>
 </html>
