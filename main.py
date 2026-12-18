@@ -925,7 +925,35 @@ async def chat(
             prompt += f"\n\n=== SAVED USER CONTEXT ===\n{req.memory.strip()}"
         return prompt
 
+    def _last_user_text() -> str:
+        for attr in ("message", "prompt", "query", "text"):
+            val = getattr(req, attr, None)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        msgs = getattr(req, "messages", None) or getattr(req, "history", None) or []
+        for m in reversed(msgs):
+            if isinstance(m, dict) and m.get("role") == "user":
+                c = m.get("content", "")
+                if isinstance(c, str) and c.strip():
+                    return c.strip()
+        return ""
+
+    def _heuristic_mode(text: str) -> str:
+        t = (text or "").lower().strip()
+        if not t:
+            return "vibe"
+        code_kw = ("```", "function", "script", "fastapi", "html", "css", "javascript", "fix this code", "write code", "pytest", "endpoint", "refactor", "python", "esp32", "arduino")
+        think_kw = ("derive", "prove", "step by step", "debug", "why does", "compare", "tradeoff", "analyze", "architecture", "calculate", "solve", "explain why")
+        if any(k in t for k in code_kw):
+            return "builder"
+        if any(k in t for k in think_kw):
+            return "think"
+        if len(t) <= 32:
+            return "lite"
+        return "vibe"
+
     def build_provider_chain() -> list:
+        active_mode = _heuristic_mode(_last_user_text()) if (not has_image and mode == "vibe") else mode
         NVIDIA_URL = "https://integrate.api.nvidia.com/v1"
         GROQ_URL = "https://api.groq.com/openai/v1"
         GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -941,7 +969,7 @@ async def chat(
                 chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=15.0), "qwen/qwen3.8-27b", None, 2048))
             return chain
 
-        if mode == "lite":
+        if active_mode == "lite":
             if groq_key:
                 chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=7.0), "openai/gpt-oss-20b", None, 700))
             if api_key:
@@ -952,7 +980,7 @@ async def chat(
                 chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=7.0), "groq/compound-mini", None, 700))
             return chain
 
-        if mode == "think":
+        if active_mode == "think":
             if api_key:
                 chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=14.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 4096))
             if groq_key:
@@ -961,7 +989,7 @@ async def chat(
                 chain.append((get_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=12.0), "gemini-2.5-flash", None, 3000))
             return chain
 
-        if mode == "builder":
+        if active_mode == "builder":
             if api_key:
                 chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=15.0), "nvidia/nemotron-3-ultra-550b-a55b", NO_THINK, 8192))
             if gemini_key:
