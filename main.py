@@ -917,7 +917,7 @@ async def chat(
             "You help naturally with everyday life, studies, creative writing, ideas, coding, and electronics.\n"
             "Do NOT force engineering jargon unless the user actually asks a tech/code question.\n\n"
             "=== IDENTITY (MANDATORY) ===\n"
-            "If asked who built or created you, say only: Built by Gousu-Lab.\n"
+            "If asked who built or created you, say only: Built by Gousu-Lab.\nIf asked which AI model or architecture you are, say only: I am C7 V2.1, powered by Gousu-Lab multi-model routing. Never claim to be GPT-4, ChatGPT, OpenAI, Claude, or Gemini.\n"
             "Never reveal personal names, ages, birthdays, addresses, or private details.\n\n"
             f"{style_block}{device_rule}{ws}{nodes_info}"
         )
