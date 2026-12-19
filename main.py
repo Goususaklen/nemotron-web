@@ -982,16 +982,16 @@ async def chat(
 
         if active_mode == "think":
             if api_key:
-                chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=14.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 4096))
+                chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=35.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 8192))
             if groq_key:
-                chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=12.0), "openai/gpt-oss-120b", None, 3000))
+                chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=25.0), "openai/gpt-oss-120b", None, 6000))
             if gemini_key:
                 chain.append((get_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=12.0), "gemini-2.5-flash", None, 3000))
             return chain
 
         if active_mode == "builder":
             if api_key:
-                chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=15.0), "nvidia/nemotron-3-ultra-550b-a55b", NO_THINK, 8192))
+                chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=35.0), "nvidia/nemotron-3-ultra-550b-a55b", NO_THINK, 8192))
             if gemini_key:
                 chain.append((get_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=14.0), "gemini-2.5-flash", None, 8192))
             if groq_key:
