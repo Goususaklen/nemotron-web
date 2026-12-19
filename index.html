@@ -735,6 +735,20 @@
       gap: 8px;
     }
     .backup-row button { flex: 1; }
+  
+    /* --- PERSONALIZED LOGIN GREETING --- */
+    .c7-user-greeting {
+      text-align: center;
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      margin: 18px auto 6px;
+      padding: 0 16px;
+    }
+    .c7-user-greeting span {
+      color: var(--gemini-blue);
+    }
   </style>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
@@ -2334,6 +2348,83 @@ window.addEventListener("error", function(e) {
     }
 
     setTimeout(() => { pullCloudThreads(false); }, 600);
+  </script>
+  <script>
+    function _getC7UserName() {
+      let u = null;
+      try {
+        u = (typeof currentUser !== "undefined" && currentUser) || JSON.parse(localStorage.getItem("c7_user") || "null");
+      } catch (_) {}
+      const raw = (u && (u.name || u.username || u.full_name || (u.email ? u.email.split("@")[0] : ""))) || "";
+      if (raw.trim()) return raw.trim();
+      const lbl = document.getElementById("userLabel");
+      const txt = lbl ? lbl.textContent.trim() : "";
+      if (txt && !/^sign\s*in$/i.test(txt) && !/^guest$/i.test(txt)) return txt;
+      return "";
+    }
+
+    function applyC7UserGreeting() {
+      const box = document.getElementById("chatBox");
+      if (!box) return;
+      const isEmpty = typeof history === "undefined" || !history.length;
+      const existing = document.getElementById("c7UserGreeting");
+      if (!isEmpty) {
+        if (existing) existing.remove();
+        return;
+      }
+
+      const name = _getC7UserName();
+      const heading = box.querySelector("h1, h2, .welcome-title, .empty-title");
+
+      if (heading) {
+        if (!heading.dataset.origText) heading.dataset.origText = heading.textContent;
+        if (name) {
+          heading.textContent = "Hello, " + name;
+        } else {
+          heading.textContent = heading.dataset.origText;
+        }
+        if (existing) existing.remove();
+        return;
+      }
+
+      if (!name) {
+        if (existing) existing.remove();
+        return;
+      }
+
+      let el = existing;
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "c7UserGreeting";
+        el.className = "c7-user-greeting";
+        box.prepend(el);
+      }
+      el.textContent = "";
+      el.appendChild(document.createTextNode("Hello, "));
+      const accent = document.createElement("span");
+      accent.textContent = name;
+      el.appendChild(accent);
+    }
+
+    if (typeof window.renderChat === "function") {
+      const _origRenderChatForGreet = window.renderChat;
+      window.renderChat = function() {
+        const out = _origRenderChatForGreet.apply(this, arguments);
+        applyC7UserGreeting();
+        return out;
+      };
+    }
+
+    const _userLblNode = document.getElementById("userLabel");
+    if (_userLblNode && typeof MutationObserver !== "undefined") {
+      new MutationObserver(() => applyC7UserGreeting()).observe(_userLblNode, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    }
+
+    applyC7UserGreeting();
   </script>
 </body>
 </html>
