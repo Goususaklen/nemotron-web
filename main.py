@@ -25,9 +25,12 @@ from openai import AsyncOpenAI, OpenAI
 from pydantic import BaseModel
 
 try:
-    import httpx
+    import httpx2 as httpx
 except ImportError:
-    httpx = None
+    try:
+        import httpx
+    except ImportError:
+        httpx = None
 
 import sandbox_service
 import verification_engine
@@ -564,7 +567,15 @@ def serve_ui():
 @app.get("/health")
 def health():
     unhealthy = [m for m, exp in PROVIDER_COOLDOWNS.items() if time.time() < exp]
-    return {"status": "ok", "service": "C7", "version": "2.1.0", "org": "Gousu-Lab", "cooling_down": unhealthy}
+    return {
+        "status": "ok",
+        "service": "C7",
+        "version": "2.1.0",
+        "org": "Gousu-Lab",
+        "cooling_down": unhealthy,
+        "http_pool": httpx.__name__ if httpx is not None else "disabled",
+        "http2": _http2_supported(),
+    }
 
 
 # --- GMAIL OTP AUTH ROUTES ---

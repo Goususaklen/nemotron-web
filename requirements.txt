@@ -3,3 +3,4 @@ uvicorn
 openai
 pydantic
 python-multipart
+httpx2[http2]
