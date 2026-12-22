@@ -25,6 +25,7 @@ for mod_name in ("fastapi", "fastapi.middleware", "fastapi.middleware.cors", "fa
                     def delete(self, *a, **kw): return lambda fn: fn
                 class _HTTPException(Exception):
                     def __init__(self, status_code=400, detail=""): self.status_code = status_code; self.detail = detail
+                stub.BackgroundTasks = object
                 stub.FastAPI = _FastAPI
                 stub.File = lambda *a, **kw: None
                 stub.Header = lambda *a, **kw: ""
@@ -41,6 +42,7 @@ for mod_name in ("fastapi", "fastapi.middleware", "fastapi.middleware.cors", "fa
                 stub.FileResponse = object
                 stub.StreamingResponse = object
             elif mod_name == "openai":
+                stub.AsyncOpenAI = object
                 stub.OpenAI = object
             elif mod_name == "pydantic":
                 stub.BaseModel = object
@@ -140,6 +142,13 @@ class TestC7SmartRouterAndDiff(unittest.TestCase):
         self.assertEqual(diff["changed_files"], 2)
         self.assertEqual(diff["added"], 2)
         self.assertEqual(diff["removed"], 1)
+
+
+class TestC7LatencyAndTimeoutHelpers(unittest.TestCase):
+    def test_provider_timeout_and_http2_probe(self):
+        self.assertEqual(main.make_provider_timeout(12.0), 12.0)
+        self.assertIsInstance(main._http2_supported(), bool)
+        self.assertEqual(main._build_turso_payload("SELECT 1", (42,))["requests"][0]["stmt"]["args"][0]["type"], "integer")
 
 
 if __name__ == "__main__":

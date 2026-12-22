@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import importlib.util
 import io
 import json
 import os
@@ -13,19 +14,70 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
-from openai import OpenAI
+from openai import AsyncOpenAI, OpenAI
 from pydantic import BaseModel
+
+try:
+    import httpx
+except ImportError:
+    httpx = None
 
 import sandbox_service
 import verification_engine
 
-app = FastAPI(title="C7 V2.1 • Secure Engineering Core")
+
+def _http2_supported() -> bool:
+    return httpx is not None and importlib.util.find_spec("h2") is not None
+
+
+def _build_shared_http_client():
+    if httpx is None:
+        return None
+    limits = httpx.Limits(
+        max_connections=100,
+        max_keepalive_connections=30,
+        keepalive_expiry=45.0,
+    )
+    timeout = httpx.Timeout(connect=3.5, read=35.0, write=8.0, pool=3.0)
+    return httpx.AsyncClient(
+        http2=_http2_supported(),
+        limits=limits,
+        timeout=timeout,
+        follow_redirects=True,
+    )
+
+
+SHARED_HTTP_CLIENT: Optional[Any] = None
+
+
+def get_shared_http_client():
+    global SHARED_HTTP_CLIENT
+    if SHARED_HTTP_CLIENT is None or getattr(SHARED_HTTP_CLIENT, "is_closed", False):
+        SHARED_HTTP_CLIENT = _build_shared_http_client()
+    return SHARED_HTTP_CLIENT
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global SHARED_HTTP_CLIENT
+    SHARED_HTTP_CLIENT = _build_shared_http_client()
+    try:
+        yield
+    finally:
+        if SHARED_HTTP_CLIENT is not None and not getattr(SHARED_HTTP_CLIENT, "is_closed", True):
+            await SHARED_HTTP_CLIENT.aclose()
+        SHARED_HTTP_CLIENT = None
+        ASYNC_CLIENT_POOL.clear()
+
+
+app = FastAPI(title="C7 V2.1 • Secure Engineering Core", lifespan=lifespan)
 
 app.add_middleware(GZipMiddleware, minimum_size=600)
 
@@ -73,7 +125,21 @@ CONNECTED_NODES: Dict[str, dict] = {}
 RATE_BUCKET: Dict[str, List[float]] = {}
 OTP_STORE: Dict[str, dict] = {}
 PROVIDER_COOLDOWNS: Dict[str, float] = {}
-CLIENT_POOL: Dict[Tuple[str, str, float], OpenAI] = {}
+CLIENT_POOL: Dict[Tuple[str, str], OpenAI] = {}
+ASYNC_CLIENT_POOL: Dict[Tuple[str, str], Any] = {}
+_SQLITE_WAL_READY = False
+_THREADS_TABLE_READY = False
+
+
+def make_provider_timeout(read_timeout: float, connect_timeout: float = 3.5):
+    if httpx is None:
+        return read_timeout
+    return httpx.Timeout(
+        connect=connect_timeout,
+        read=read_timeout,
+        write=8.0,
+        pool=3.0,
+    )
 
 
 def get_pooled_client(base_url: str, api_key: str, timeout: float = 30.0) -> OpenAI:
@@ -83,7 +149,25 @@ def get_pooled_client(base_url: str, api_key: str, timeout: float = 30.0) -> Ope
     if client is None:
         client = OpenAI(base_url=base_url, api_key=api_key, max_retries=0)
         CLIENT_POOL[key] = client
-    return client.with_options(timeout=timeout)
+    return client.with_options(timeout=make_provider_timeout(timeout))
+
+
+def get_async_pooled_client(base_url: str, api_key: str, timeout: float = 30.0, connect_timeout: float = 3.5):
+    key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
+    key = (base_url, key_hash)
+    client = ASYNC_CLIENT_POOL.get(key)
+    if client is None:
+        kwargs: Dict[str, Any] = {
+            "base_url": base_url,
+            "api_key": api_key,
+            "max_retries": 0,
+        }
+        http_client = get_shared_http_client()
+        if http_client is not None:
+            kwargs["http_client"] = http_client
+        client = AsyncOpenAI(**kwargs)
+        ASYNC_CLIENT_POOL[key] = client
+    return client.with_options(timeout=make_provider_timeout(timeout, connect_timeout=connect_timeout))
 
 
 def blind_index(value: str) -> str:
@@ -146,12 +230,42 @@ def _turso_val(v):
     return {"type": "text", "value": str(v)}
 
 
+def _build_turso_payload(sql: str, params: tuple = ()) -> dict:
+    stmt: Dict[str, Any] = {"sql": sql}
+    if params:
+        stmt["args"] = [_turso_val(p) for p in params]
+    return {"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}
+
+
+def _parse_turso_result(res: dict, fetch: str = "none"):
+    first = res["results"][0]
+    if first["type"] == "error":
+        raise RuntimeError(first["error"].get("message", "Turso SQL error"))
+    result = first["response"]["result"]
+    rows = [[cell.get("value") for cell in row] for row in result.get("rows", [])]
+    if fetch == "one":
+        return rows[0] if rows else None
+    if fetch == "all":
+        return rows
+    return result.get("last_insert_rowid")
+
+
+def _open_sqlite() -> sqlite3.Connection:
+    global _SQLITE_WAL_READY
+    conn = sqlite3.connect(DB_PATH, timeout=10.0)
+    if not _SQLITE_WAL_READY:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            _SQLITE_WAL_READY = True
+        except Exception:
+            pass
+    return conn
+
+
 def db_query(sql: str, params: tuple = (), fetch: str = "none"):
     if TURSO_URL and TURSO_TOKEN:
-        stmt = {"sql": sql}
-        if params:
-            stmt["args"] = [_turso_val(p) for p in params]
-        body = json.dumps({"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}).encode("utf-8")
+        body = json.dumps(_build_turso_payload(sql, params)).encode("utf-8")
         req = urllib.request.Request(
             f"{TURSO_URL}/v2/pipeline",
             data=body,
@@ -160,28 +274,36 @@ def db_query(sql: str, params: tuple = (), fetch: str = "none"):
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             res = json.loads(resp.read().decode("utf-8"))
-        first = res["results"][0]
-        if first["type"] == "error":
-            raise RuntimeError(first["error"].get("message", "Turso SQL error"))
-        result = first["response"]["result"]
-        rows = [[cell.get("value") for cell in row] for row in result.get("rows", [])]
-        if fetch == "one":
-            return rows[0] if rows else None
-        if fetch == "all":
-            return rows
-        return result.get("last_insert_rowid")
+        return _parse_turso_result(res, fetch=fetch)
 
-    conn = sqlite3.connect(DB_PATH)
-    cur = conn.execute(sql, params)
-    if fetch == "one":
-        out = cur.fetchone()
-    elif fetch == "all":
-        out = cur.fetchall()
-    else:
-        out = cur.lastrowid
-    conn.commit()
-    conn.close()
-    return out
+    conn = _open_sqlite()
+    try:
+        cur = conn.execute(sql, params)
+        if fetch == "one":
+            out = cur.fetchone()
+        elif fetch == "all":
+            out = cur.fetchall()
+        else:
+            out = cur.lastrowid
+        conn.commit()
+        return out
+    finally:
+        conn.close()
+
+
+async def async_db_query(sql: str, params: tuple = (), fetch: str = "none"):
+    if TURSO_URL and TURSO_TOKEN:
+        client = get_shared_http_client()
+        if client is not None:
+            resp = await client.post(
+                f"{TURSO_URL}/v2/pipeline",
+                json=_build_turso_payload(sql, params),
+                headers={"Authorization": f"Bearer {TURSO_TOKEN}", "Content-Type": "application/json"},
+                timeout=make_provider_timeout(10.0, connect_timeout=3.5),
+            )
+            resp.raise_for_status()
+            return _parse_turso_result(resp.json(), fetch=fetch)
+    return await asyncio.to_thread(db_query, sql, params, fetch)
 
 
 def init_auth_db():
@@ -611,20 +733,39 @@ def auth_me(authorization: Optional[str] = Header(default="")):
     }
 
 
+async def _persist_auth_sync(uid: int, hist_payload: Any, files_payload: Dict[str, str], memory_payload: str):
+    try:
+        enc_hist, enc_files, enc_mem = await asyncio.to_thread(
+            lambda: (
+                encrypt_field(json.dumps(hist_payload)),
+                encrypt_field(json.dumps(files_payload)),
+                encrypt_field(memory_payload),
+            )
+        )
+        await async_db_query(
+            "UPDATE users SET history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
+            (enc_hist, enc_files, enc_mem, uid),
+        )
+    except Exception as sync_err:
+        print("Background auth sync warning:", sync_err)
+
+
 @app.post("/auth/sync")
-def auth_sync(req: SyncRequest, authorization: Optional[str] = Header(default="")):
+async def auth_sync(
+    req: SyncRequest,
+    background_tasks: BackgroundTasks,
+    authorization: Optional[str] = Header(default=""),
+):
     claims = verify_token(authorization)
     if not claims:
         raise HTTPException(status_code=401, detail="Not logged in.")
     hist_payload = req.history[-40:] if isinstance(req.history, list) else req.history
-    db_query(
-        "UPDATE users SET history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
-        (
-            encrypt_field(json.dumps(hist_payload)),
-            encrypt_field(json.dumps(req.files)),
-            encrypt_field(req.memory),
-            int(claims["uid"]),
-        ),
+    background_tasks.add_task(
+        _persist_auth_sync,
+        int(claims["uid"]),
+        hist_payload,
+        dict(req.files),
+        req.memory,
     )
     return {"ok": True}
 
@@ -962,53 +1103,53 @@ async def chat(
         chain = []
         if has_image:
             if gemini_key:
-                chain.append((get_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=15.0), "gemini-2.5-flash", None, 2048))
+                chain.append((get_async_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=15.0, connect_timeout=3.5), "gemini-2.5-flash", None, 2048))
             if api_key:
-                chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=15.0), "nvidia/nemotron-3.5-super-vl-120b-a12b", NO_THINK, 2048))
+                chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=15.0, connect_timeout=3.5), "nvidia/nemotron-3.5-super-vl-120b-a12b", NO_THINK, 2048))
             if groq_key:
-                chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=15.0), "qwen/qwen3.8-27b", None, 2048))
+                chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=15.0, connect_timeout=3.5), "qwen/qwen3.8-27b", None, 2048))
             return chain
 
         if active_mode == "lite":
             if groq_key:
-                chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=7.0), "openai/gpt-oss-20b", None, 700))
+                chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=7.0, connect_timeout=3.0), "openai/gpt-oss-20b", None, 700))
             if api_key:
-                chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=7.0), "nvidia/nemotron-3.5-lightning-30b-a3b", NO_THINK, 700))
+                chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=7.0, connect_timeout=3.0), "nvidia/nemotron-3.5-lightning-30b-a3b", NO_THINK, 700))
             if gemini_key:
-                chain.append((get_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=8.0), "gemini-2.5-flash-lite", None, 700))
+                chain.append((get_async_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=8.0, connect_timeout=3.0), "gemini-2.5-flash-lite", None, 700))
             if groq_key:
-                chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=7.0), "groq/compound-mini", None, 700))
+                chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=7.0, connect_timeout=3.0), "groq/compound-mini", None, 700))
             return chain
 
         if active_mode == "think":
             if api_key:
-                chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=35.0), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 8192))
+                chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=30.0, connect_timeout=3.5), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 8192))
             if groq_key:
-                chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=25.0), "openai/gpt-oss-120b", None, 6000))
+                chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=22.0, connect_timeout=3.5), "openai/gpt-oss-120b", None, 6000))
             if gemini_key:
-                chain.append((get_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=12.0), "gemini-2.5-flash", None, 3000))
+                chain.append((get_async_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=12.0, connect_timeout=3.5), "gemini-2.5-flash", None, 3000))
             return chain
 
         if active_mode == "builder":
             if api_key:
-                chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=35.0), "nvidia/nemotron-3-ultra-550b-a55b", NO_THINK, 8192))
+                chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=30.0, connect_timeout=3.5), "nvidia/nemotron-3-ultra-550b-a55b", NO_THINK, 8192))
             if gemini_key:
-                chain.append((get_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=14.0), "gemini-2.5-flash", None, 8192))
+                chain.append((get_async_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=14.0, connect_timeout=3.5), "gemini-2.5-flash", None, 8192))
             if groq_key:
-                chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=12.0), "openai/gpt-oss-120b", None, 8192))
+                chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=12.0, connect_timeout=3.5), "openai/gpt-oss-120b", None, 8192))
             if api_key:
-                chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=12.0), "nvidia/nemotron-3.5-lightning-30b-a3b", NO_THINK, 8192))
+                chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=12.0, connect_timeout=3.5), "nvidia/nemotron-3.5-lightning-30b-a3b", NO_THINK, 8192))
             return chain
 
         # Default (vibe)
         if api_key:
-            chain.append((get_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=8.0), "nvidia/nemotron-3.5-lightning-30b-a3b", NO_THINK, 900))
+            chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=8.0, connect_timeout=3.0), "nvidia/nemotron-3.5-lightning-30b-a3b", NO_THINK, 900))
         if groq_key:
-            chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=8.0), "openai/gpt-oss-120b", None, 900))
+            chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=8.0, connect_timeout=3.0), "openai/gpt-oss-120b", None, 900))
         if gemini_key:
-            chain.append((get_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=9.0), "gemini-2.5-flash", None, 900))
+            chain.append((get_async_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=9.0, connect_timeout=3.0), "gemini-2.5-flash", None, 900))
         if groq_key:
-            chain.append((get_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=8.0), "openai/gpt-oss-20b", None, 900))
+            chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=8.0, connect_timeout=3.0), "openai/gpt-oss-20b", None, 900))
         return chain
 
     def _normalize_convo(raw_msgs):
@@ -1024,7 +1165,7 @@ async def chat(
                 cleaned.append({"role": role, "content": txt})
         return cleaned
 
-    def generate():
+    async def generate():
         _c7_files_emitted = 0
         yield json.dumps({"type": "status", "text": f"C7 V2.1 • {mode.upper()} ({route_reason})"}) + "\n"
         try:
@@ -1039,6 +1180,7 @@ async def chat(
             healthy = [p for p in raw_providers if is_provider_healthy(p[1])]
             cooling = [p for p in raw_providers if not is_provider_healthy(p[1])]
             providers = healthy + cooling
+            first_tok_timeout = 16.0 if mode in ("think", "builder") else (12.0 if has_image else 7.5)
 
             for round_idx in range(max_rounds):
                 if round_idx > 0:
@@ -1065,7 +1207,11 @@ async def chat(
                 succeeded = False
                 all_errs = []
 
-                for p_client, p_model, p_extra, p_tokens in providers:
+                for p_idx, (p_client, p_model, p_extra, p_tokens) in enumerate(providers):
+                    short_model = p_model.split("/")[-1]
+                    prefix = "Switching • " if p_idx > 0 else "Thinking • "
+                    yield json.dumps({"type": "status", "text": f"{prefix}{short_model}"}) + "\n"
+                    completion = None
                     try:
                         kwargs = dict(
                             model=p_model,
@@ -1076,21 +1222,45 @@ async def chat(
                         )
                         if p_extra:
                             kwargs["extra_body"] = p_extra
-                        completion = p_client.chat.completions.create(**kwargs)
-                        for chunk in completion:
-                            if not chunk.choices:
-                                continue
-                            delta = chunk.choices[0].delta
+                        completion = await asyncio.wait_for(
+                            p_client.chat.completions.create(**kwargs),
+                            timeout=first_tok_timeout,
+                        )
+                        stream_iter = completion.__aiter__()
+                        first_chunk = await asyncio.wait_for(
+                            stream_iter.__anext__(),
+                            timeout=first_tok_timeout,
+                        )
+
+                        def _emit_chunk_events(chunk_obj):
+                            nonlocal round_answer
+                            events = []
+                            if not getattr(chunk_obj, "choices", None):
+                                return events
+                            delta = chunk_obj.choices[0].delta
                             reasoning = getattr(delta, "reasoning_content", None)
                             if reasoning and mode in ("think", "builder"):
-                                yield json.dumps({"type": "thinking", "text": reasoning}) + "\n"
+                                events.append(json.dumps({"type": "thinking", "text": reasoning}) + "\n")
                             if delta.content:
                                 round_answer += delta.content
-                                yield json.dumps({"type": "answer", "text": delta.content}) + "\n"
+                                events.append(json.dumps({"type": "answer", "text": delta.content}) + "\n")
+                            return events
+
+                        for ev in _emit_chunk_events(first_chunk):
+                            yield ev
+                        async for chunk in stream_iter:
+                            for ev in _emit_chunk_events(chunk):
+                                yield ev
 
                         if not round_answer.strip():
                             kwargs["stream"] = False
-                            sync_resp = p_client.chat.completions.create(**kwargs)
+                            fast_client = p_client.with_options(
+                                timeout=make_provider_timeout(8.0, connect_timeout=3.0)
+                            )
+                            sync_resp = await asyncio.wait_for(
+                                fast_client.chat.completions.create(**kwargs),
+                                timeout=9.0,
+                            )
                             if sync_resp.choices and sync_resp.choices[0].message:
                                 txt = sync_resp.choices[0].message.content or ""
                                 if txt.strip():
@@ -1101,10 +1271,31 @@ async def chat(
                             raise RuntimeError(f"{p_model} returned empty content")
                         succeeded = True
                         break
-                    except Exception as pe:
-                        mark_provider_unhealthy(p_model, 120)
-                        all_errs.append(f"{p_model}: {pe}")
+                    except StopAsyncIteration:
+                        mark_provider_unhealthy(p_model, 60)
+                        all_errs.append(f"{p_model}: empty stream")
                         continue
+                    except Exception as pe:
+                        is_timeout = isinstance(pe, asyncio.TimeoutError) or (
+                            httpx is not None and isinstance(pe, httpx.TimeoutException)
+                        )
+                        mark_provider_unhealthy(p_model, 60 if is_timeout else 120)
+                        all_errs.append(f"{p_model}: {pe}")
+                        if round_answer.strip():
+                            yield json.dumps({
+                                "type": "error",
+                                "text": f"Stream interrupted on {short_model}: {pe}",
+                            }) + "\n"
+                            return
+                        continue
+                    finally:
+                        if completion is not None and hasattr(completion, "close"):
+                            try:
+                                maybe_coro = completion.close()
+                                if asyncio.iscoroutine(maybe_coro):
+                                    await maybe_coro
+                            except Exception:
+                                pass
 
                 if not succeeded:
                     yield json.dumps({"type": "error", "text": " | ".join(all_errs) or "All providers failed."}) + "\n"
@@ -1144,7 +1335,7 @@ async def chat(
                 if not target_py:
                     break
 
-                ok, report = run_python_sandbox(target_py, workspace)
+                ok, report = await asyncio.to_thread(run_python_sandbox, target_py, workspace)
                 yield json.dumps({
                     "type": "exec",
                     "file": target_py,
@@ -1164,10 +1355,11 @@ async def chat(
                 sealed_vtests, base_vhash = v_engine.seal_verification_tests(_v_ws)
                 if sealed_vtests:
                     _v_ws, _blocked_v = v_engine.apply_auto_heal_patch(_v_ws, {}, sealed_vtests)
-                    v_report = v_engine.verify(
+                    v_report = await asyncio.to_thread(
+                        v_engine.verify,
                         _v_ws,
-                        original_files=req.files,
-                        baseline_test_hash=base_vhash,
+                        req.files,
+                        base_vhash,
                     )
                     v_json = v_report.to_json()
                     _v_ws["verification_report.json"] = v_json
@@ -1236,52 +1428,52 @@ from urllib import request as _c7_urlreq
 from fastapi import Request as _C7SyncRequest
 
 def _c7_threads_db(sql: str, params: tuple = ()):
-    if TURSO_URL and TURSO_TOKEN:
-        args = []
-        for p in params:
-            if p is None:
-                args.append({"type": "null"})
-            elif isinstance(p, int):
-                args.append({"type": "integer", "value": str(p)})
-            else:
-                args.append({"type": "text", "value": str(p)})
-        payload = {
-            "requests": [
-                {"type": "execute", "stmt": {"sql": sql, "args": args}},
-                {"type": "close"},
-            ]
-        }
-        req = _c7_urlreq.Request(
-            f"{TURSO_URL}/v2/pipeline",
-            data=_c7_json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {TURSO_TOKEN}",
-                "Content-Type": "application/json",
-            },
-        )
-        with _c7_urlreq.urlopen(req, timeout=10) as r:
-            data = _c7_json.loads(r.read().decode("utf-8"))
-        res = (data.get("results") or [{}])[0]
-        if res.get("type") == "error":
-            raise RuntimeError(res.get("error", {}).get("message", "Turso threads error"))
-        rows = res.get("response", {}).get("result", {}).get("rows", [])
-        return [[c.get("value") for c in row] for row in rows]
-    conn = sqlite3.connect(DB_PATH)
-    try:
-        cur = conn.execute(sql, params)
-        rows = cur.fetchall()
-        conn.commit()
-        return rows
-    finally:
-        conn.close()
+    rows = db_query(sql, params, fetch="all")
+    return rows if isinstance(rows, list) else []
+
+
+async def _c7_threads_db_async(sql: str, params: tuple = (), fetch: str = "all"):
+    return await async_db_query(sql, params, fetch=fetch)
+
 
 def _c7_ensure_threads_table():
+    global _THREADS_TABLE_READY
+    if _THREADS_TABLE_READY:
+        return
     _c7_threads_db(
         "CREATE TABLE IF NOT EXISTS user_threads ("
         "user_key TEXT PRIMARY KEY, "
         "threads_json TEXT NOT NULL, "
         "updated_at INTEGER NOT NULL)"
     )
+    _THREADS_TABLE_READY = True
+
+
+async def _c7_ensure_threads_table_async():
+    global _THREADS_TABLE_READY
+    if _THREADS_TABLE_READY:
+        return
+    await _c7_threads_db_async(
+        "CREATE TABLE IF NOT EXISTS user_threads ("
+        "user_key TEXT PRIMARY KEY, "
+        "threads_json TEXT NOT NULL, "
+        "updated_at INTEGER NOT NULL)",
+        fetch="none",
+    )
+    _THREADS_TABLE_READY = True
+
+
+async def _persist_threads_sync(ukey: str, raw: str, now_ms: int):
+    try:
+        await _c7_ensure_threads_table_async()
+        await _c7_threads_db_async(
+            "INSERT OR REPLACE INTO user_threads (user_key, threads_json, updated_at) VALUES (?, ?, ?)",
+            (ukey, raw, now_ms),
+            fetch="none",
+        )
+    except Exception as threads_err:
+        print("Background thread sync warning:", threads_err)
+
 
 def _c7_sync_user_key(request: _C7SyncRequest) -> str:
     claims = verify_token(request.headers.get("authorization"))
@@ -1298,13 +1490,15 @@ def _c7_sync_user_key(request: _C7SyncRequest) -> str:
         raise HTTPException(status_code=401, detail="Invalid session token.")
     return f"u_{uid}"
 
+
 @app.get("/api/threads")
 async def api_get_threads(request: _C7SyncRequest):
     ukey = _c7_sync_user_key(request)
-    _c7_ensure_threads_table()
-    rows = _c7_threads_db(
+    await _c7_ensure_threads_table_async()
+    rows = await _c7_threads_db_async(
         "SELECT threads_json, updated_at FROM user_threads WHERE user_key = ?",
         (ukey,),
+        fetch="all",
     )
     if not rows or not rows[0][0]:
         return {"threads": [], "updated_at": 0}
@@ -1317,8 +1511,9 @@ async def api_get_threads(request: _C7SyncRequest):
         "updated_at": int(rows[0][1] or 0),
     }
 
+
 @app.post("/api/threads/sync")
-async def api_sync_threads(request: _C7SyncRequest):
+async def api_sync_threads(request: _C7SyncRequest, background_tasks: BackgroundTasks):
     ukey = _c7_sync_user_key(request)
     body = await request.json()
     threads = body.get("threads", [])
@@ -1339,9 +1534,5 @@ async def api_sync_threads(request: _C7SyncRequest):
         trimmed = trimmed[:15]
         raw = _c7_json.dumps(trimmed, ensure_ascii=False)
     now_ms = int(_c7_time.time() * 1000)
-    _c7_ensure_threads_table()
-    _c7_threads_db(
-        "INSERT OR REPLACE INTO user_threads (user_key, threads_json, updated_at) VALUES (?, ?, ?)",
-        (ukey, raw, now_ms),
-    )
+    background_tasks.add_task(_persist_threads_sync, ukey, raw, now_ms)
     return {"ok": True, "count": len(trimmed), "updated_at": now_ms}

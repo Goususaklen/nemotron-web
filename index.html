@@ -152,7 +152,9 @@
       display: flex;
       flex-direction: column;
       gap: 22px;
-      scroll-behavior: smooth;
+      overflow-anchor: auto;
+      overscroll-behavior-y: contain;
+      -webkit-overflow-scrolling: touch;
     }
 
     .empty-state {
@@ -164,7 +166,7 @@
     }
     .greeting-title {
       font-size: 28px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.2;
-      background: linear-gradient(120deg, #f3f4f6 20%, #8ab4f8 65%, #c4b5fd 100%);
+      background: linear-gradient(120deg, var(--text) 25%, var(--gemini-blue) 100%);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
       margin-bottom: 6px;
@@ -201,9 +203,10 @@
       display: flex; flex-direction: column;
       max-width: 740px; width: 100%; margin: 0 auto;
       content-visibility: auto;
-      contain-intrinsic-size: 0 96px;
-      will-change: transform, opacity;
-      animation: msgIn 0.34s var(--spring) both;
+      contain-intrinsic-size: auto 96px;
+    }
+    .msg-row.is-new {
+      animation: msgIn 0.28s var(--spring) both;
     }
     .msg-user {
       align-self: flex-end;
@@ -637,10 +640,6 @@
     }
   
     /* --- MOBILE PERFORMANCE & MULTI-CHAT DRAWER --- */
-    #chatBox > div {
-      content-visibility: auto;
-      contain-intrinsic-size: auto 96px;
-    }
     .threads-sec {
       margin-top: 14px;
       padding-top: 12px;
@@ -749,6 +748,402 @@
     .c7-user-greeting span {
       color: var(--gemini-blue);
     }
+
+    /* --- 10 TACTILE MICRO-INTERACTIONS (VANILLA, THEME-NATIVE) --- */
+
+    /* 01. Toggle Squash */
+    @keyframes toggleSquash {
+      0% { transform: scale(1, 1); }
+      28% { transform: scale(1.12, 0.84); }
+      62% { transform: scale(0.94, 1.07); }
+      100% { transform: scale(1, 1); }
+    }
+    .squash-toggle {
+      transform-origin: center;
+      transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s var(--spring);
+    }
+    .squash-toggle.is-squashing {
+      animation: toggleSquash 0.36s var(--spring);
+    }
+
+    /* 02. Hold to Confirm */
+    .hold-btn {
+      position: relative;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    .hold-btn::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: rgba(229, 83, 75, 0.28);
+      transform: scaleX(0);
+      transform-origin: left center;
+      pointer-events: none;
+      transition: transform 0.18s ease-out;
+      z-index: 0;
+    }
+    .hold-btn.hold-accent::before {
+      background: var(--gemini-tint);
+    }
+    .hold-btn.is-holding::before {
+      transform: scaleX(1);
+      transition: transform 0.65s linear;
+    }
+    .hold-btn.is-confirmed::before {
+      transform: scaleX(1);
+      background: rgba(63, 185, 122, 0.3);
+      transition: background 0.15s ease;
+    }
+    .hold-btn > * { position: relative; z-index: 1; }
+    .hold-hint {
+      position: fixed;
+      left: 50%;
+      bottom: calc(84px + env(safe-area-inset-bottom));
+      transform: translateX(-50%) translateY(8px);
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-ui, 8px);
+      padding: 6px 12px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      pointer-events: none;
+      opacity: 0;
+      z-index: 80;
+      transition: opacity 0.18s ease, transform 0.22s var(--spring);
+      box-shadow: 0 6px 20px rgba(0,0,0,0.3);
+    }
+    .hold-hint.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* 03. Magnetic Button */
+    .magnetic {
+      transition: transform 0.24s var(--spring), background 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+    }
+    .magnetic.is-magnetized {
+      transition: transform 0.06s linear, background 0.2s ease, border-color 0.2s ease;
+    }
+
+    /* 04. Tab Pill Glide */
+    .mode-pills .mode-glide {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      height: calc(100% - 6px);
+      border-radius: 999px;
+      background: var(--surface-2);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 0 0 1px var(--border-strong);
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0;
+      transform: translate3d(0, 0, 0);
+      transition: transform 0.32s var(--spring), width 0.32s var(--spring), opacity 0.18s ease;
+    }
+    .mode-pills.glide-ready .mode-glide { opacity: 1; }
+    .mode-pills.glide-ready .mode-pill.active {
+      background: transparent;
+      box-shadow: none;
+      color: var(--text);
+    }
+
+    /* 05. Skeleton Handoff */
+    @keyframes skelSweep {
+      0% { background-position: -180% 0; }
+      100% { background-position: 180% 0; }
+    }
+    .skel-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 4px 0 2px;
+      transition: opacity 0.18s ease;
+    }
+    .skel-wrap.is-leaving { opacity: 0; }
+    .skel-line {
+      height: 11px;
+      border-radius: 5px;
+      background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
+      background-size: 220% 100%;
+      animation: skelSweep 1.35s ease-in-out infinite;
+    }
+    .skel-line.w-90 { width: 90%; }
+    .skel-line.w-72 { width: 72%; }
+    .skel-line.w-48 { width: 48%; }
+    .ai-body.handoff-in {
+      animation: msgIn 0.22s var(--spring) both;
+    }
+
+    /* 06. Button to Progress */
+    @keyframes c7Spin {
+      to { transform: rotate(360deg); }
+    }
+    .btn-prog {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      overflow: hidden;
+      transition: transform 0.18s var(--spring), background 0.2s ease, color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+    }
+    .btn-prog .btn-spin {
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      animation: c7Spin 0.7s linear infinite;
+      flex-shrink: 0;
+    }
+    .btn-prog.is-loading {
+      opacity: 0.88;
+      cursor: progress;
+      pointer-events: none;
+    }
+    .btn-prog.is-success {
+      border-color: var(--emerald) !important;
+      color: var(--emerald) !important;
+    }
+    .primary-pill.is-success, .ws-btn.primary.is-success {
+      background: var(--emerald) !important;
+      color: #0f1012 !important;
+    }
+    .btn-prog.is-error {
+      border-color: var(--red) !important;
+      color: var(--red) !important;
+    }
+    .send-btn.is-streaming {
+      position: relative;
+      opacity: 1 !important;
+    }
+    .send-btn.is-streaming::after {
+      content: "";
+      position: absolute;
+      inset: -3px;
+      border-radius: 50%;
+      border: 2px solid var(--gemini-blue);
+      border-right-color: transparent;
+      animation: c7Spin 0.85s linear infinite;
+      pointer-events: none;
+    }
+
+    /* 07. Origin-Aware Menu & Modals */
+    .drawer-bg {
+      display: flex;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 0.2s ease, visibility 0.2s ease;
+    }
+    .drawer-bg.open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+    }
+    .drawer {
+      animation: none !important;
+      transform-origin: var(--origin-x, 24px) var(--origin-y, 24px);
+      transform: translate3d(-16px, 0, 0) scale(0.96);
+      opacity: 0;
+      transition: transform 0.26s var(--spring), opacity 0.2s ease;
+    }
+    .drawer-bg.open .drawer {
+      transform: translate3d(0, 0, 0) scale(1);
+      opacity: 1;
+    }
+    .modal-bg {
+      display: flex;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 0.19s ease, visibility 0.19s ease;
+    }
+    .modal-bg.open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+    }
+    .modal-box {
+      animation: none !important;
+      transform-origin: var(--origin-x, 50%) var(--origin-y, 50%);
+      transform: scale(0.92) translateY(8px);
+      opacity: 0;
+      transition: transform 0.24s var(--spring), opacity 0.18s ease;
+    }
+    .modal-bg.open .modal-box {
+      transform: scale(1) translateY(0);
+      opacity: 1;
+    }
+
+    /* 08. Search Expand */
+    .threads-hdr-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      justify-content: flex-end;
+      min-width: 0;
+    }
+    .search-expand {
+      position: relative;
+      display: flex;
+      align-items: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      overflow: hidden;
+      transition: width 0.28s var(--spring), border-color 0.18s ease, background 0.18s ease;
+      flex-shrink: 0;
+    }
+    .search-expand.expanded {
+      width: 100%;
+      max-width: 168px;
+      border-color: var(--gemini-blue);
+      background: var(--bg);
+    }
+    .search-expand-btn {
+      width: 26px;
+      height: 26px;
+      border: none;
+      background: transparent;
+      color: var(--text-dim);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .search-expand .thread-search {
+      width: 0;
+      opacity: 0;
+      padding: 0;
+      border: none;
+      background: transparent;
+      font-size: 12.5px;
+      transition: opacity 0.18s ease, width 0.24s var(--spring);
+      pointer-events: none;
+    }
+    .search-expand.expanded .thread-search {
+      width: 100%;
+      flex: 1;
+      min-width: 0;
+      opacity: 1;
+      padding: 4px 6px 4px 0;
+      pointer-events: auto;
+    }
+    .search-clear-btn {
+      display: none;
+      width: 22px;
+      height: 22px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      cursor: pointer;
+      flex-shrink: 0;
+      margin-right: 2px;
+    }
+    .search-expand.expanded.has-text .search-clear-btn { display: inline-flex; align-items: center; justify-content: center; }
+
+    /* 09. Velocity Tilt */
+    .vel-tilt {
+      transform-style: preserve-3d;
+      transform: perspective(700px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+      transition: transform 0.34s var(--spring), background 0.2s ease, border-color 0.2s ease;
+    }
+    .vel-tilt.is-tilting {
+      transition: transform 0.08s linear, background 0.2s ease, border-color 0.2s ease;
+    }
+
+    /* 10. Liquid Heart */
+    .ai-hdr-right {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .liq-heart {
+      position: relative;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: color 0.2s ease, background 0.18s ease, transform 0.15s var(--spring);
+    }
+    .liq-heart:hover { background: var(--surface); color: var(--text-dim); }
+    .liq-heart:active { transform: scale(0.84); }
+    .liq-heart svg { width: 15px; height: 15px; overflow: visible; }
+    .liq-heart .lh-outline {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linejoin: round;
+    }
+    .liq-heart .lh-liquid {
+      fill: var(--gemini-blue);
+      transform: translateY(20px);
+      transition: transform 0.45s var(--spring);
+    }
+    .liq-heart.liked {
+      color: var(--gemini-blue);
+      animation: toggleSquash 0.38s var(--spring);
+    }
+    .liq-heart.liked .lh-liquid {
+      transform: translateY(0px);
+    }
+    @keyframes lhWave {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-12px); }
+    }
+    .liq-heart.liked .lh-wave {
+      animation: lhWave 0.65s ease-out 1;
+    }
+    .liq-heart .lh-drops {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .liq-heart .lh-drops i {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: var(--gemini-blue);
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(0.4);
+    }
+    @keyframes lhDropPop {
+      0% { opacity: 0.9; transform: translate(-50%, -50%) scale(1); }
+      100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.2); }
+    }
+    .liq-heart.burst .lh-drops i {
+      animation: lhDropPop 0.48s var(--spring) forwards;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+      .vel-tilt, .magnetic { transform: none !important; }
+    }
   </style>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
@@ -765,16 +1160,17 @@
   <!-- TOP BAR -->
   <header class="topbar">
     <div class="top-left">
-      <button type="button" class="icon-btn" onclick="toggleDrawer(true)" aria-label="Menu">☰</button>
+      <button type="button" class="icon-btn" onclick="toggleDrawer(true, this)" aria-label="Menu">☰</button>
       <div class="brand">C7 <span class="brand-ver">2.1</span></div>
       <div class="mode-pills" id="modePills">
+        <span class="mode-glide" id="modeGlide" aria-hidden="true"></span>
         <button type="button" class="mode-pill active" data-mode="vibe" onclick="setMode('vibe')">Vibe</button>
         <button type="button" class="mode-pill" data-mode="think" onclick="setMode('think')">Think</button>
         <button type="button" class="mode-pill" data-mode="builder" onclick="setMode('builder')">Builder</button>
         <button type="button" class="mode-pill" data-mode="lite" onclick="setMode('lite')">Lite</button>
       </div>
     </div>
-    <button type="button" class="user-pill" onclick="openAuthModal()">
+    <button type="button" class="user-pill" onclick="openAuthModal(this)">
       <span class="user-dot" id="userDot"></span>
       <span class="user-label" id="userLabel">Sign in</span>
     </button>
@@ -788,19 +1184,19 @@
           <div class="greeting-title">Hello, Goususaklen</div>
           <div class="greeting-sub">Ask anything, build full-stack apps, generate animated decks, or test code in an isolated sandbox.</div>
           <div class="starter-grid">
-            <button type="button" class="starter-btn" onclick="useStarter('Create a 6-slide PPT presentation on Edge AI and ESP32 robotics')">
+            <button type="button" class="starter-btn vel-tilt" onclick="useStarter('Create a 6-slide PPT presentation on Edge AI and ESP32 robotics')">
               <span>Generate a 6-slide PPT presentation (.pptx)</span>
               <span class="starter-tag"><span>AUTO-BUILD</span><span>→</span></span>
             </button>
-            <button type="button" class="starter-btn" onclick="useStarter('Build an interactive 3D solar system with orbital speed controls')">
+            <button type="button" class="starter-btn vel-tilt" onclick="useStarter('Build an interactive 3D solar system with orbital speed controls')">
               <span>Create an interactive 3D WebGL scene</span>
               <span class="starter-tag"><span>3D PREVIEW</span><span>→</span></span>
             </button>
-            <button type="button" class="starter-btn" onclick="useStarter('Write a Python kinematics calculator with unit tests and verify it')">
+            <button type="button" class="starter-btn vel-tilt" onclick="useStarter('Write a Python kinematics calculator with unit tests and verify it')">
               <span>Write &amp; auto-test a Python module</span>
               <span class="starter-tag"><span>SANDBOX</span><span>→</span></span>
             </button>
-            <button type="button" class="starter-btn" onclick="useStarter('Explain rotational inertia intuitively with a real-world example')">
+            <button type="button" class="starter-btn vel-tilt" onclick="useStarter('Explain rotational inertia intuitively with a real-world example')">
               <span>Break down a Physics concept clearly</span>
               <span class="starter-tag"><span>THINK</span><span>→</span></span>
             </button>
@@ -821,9 +1217,9 @@
             <div class="tool-group">
               <button type="button" class="mini-btn" onclick="document.getElementById('imgInput').click()">+ Photo</button>
               <button type="button" class="mini-btn" onclick="document.getElementById('binInput').click()">APK Inspect</button>
-              <button type="button" class="mini-btn on" id="healBtn" onclick="toggleHeal()">Auto-Heal: ON</button>
+              <button type="button" class="mini-btn on squash-toggle" id="healBtn" onclick="toggleHeal()">Auto-Heal: ON</button>
             </div>
-            <button type="button" class="send-btn" id="sendBtn" onclick="sendMessage()" aria-label="Send">↑</button>
+            <button type="button" class="send-btn magnetic" id="sendBtn" onclick="sendMessage()" aria-label="Send">↑</button>
           </div>
         </div>
       </div>
@@ -832,15 +1228,15 @@
     <!-- 2. DEVELOPER WORKSPACE VIEW -->
     <section class="view" id="viewCode">
       <div class="ws-toolbar">
-        <button type="button" class="ws-btn primary" onclick="runCurrentFile()">▶ Build &amp; Test</button>
+        <button type="button" class="ws-btn primary magnetic btn-prog" id="wsRunBtn" onclick="runCurrentFile(this)">▶ Build &amp; Test</button>
         <button type="button" class="ws-btn" onclick="createNewFile()">+ File</button>
         <button type="button" class="ws-btn" onclick="addUnitTestFile()">+ Test</button>
         <button type="button" class="ws-btn" onclick="addRequirementsFile()">+ Deps</button>
         <button type="button" class="ws-btn" onclick="renameCurrentFile()">Rename</button>
-        <button type="button" class="ws-btn" onclick="openDiffModal()">± Diff / Rollback</button>
-        <button type="button" class="ws-btn" onclick="openGitSyncModal()">⇄ GitHub</button>
+        <button type="button" class="ws-btn" onclick="openDiffModal(this)">± Diff / Rollback</button>
+        <button type="button" class="ws-btn" onclick="openGitSyncModal(this)">⇄ GitHub</button>
         <button type="button" class="ws-btn" onclick="downloadZip()">↓ Export</button>
-        <button type="button" class="ws-btn" style="color:var(--red);" onclick="deleteCurrentFile()">Delete</button>
+        <button type="button" class="ws-btn hold-btn" id="deleteFileBtn" data-hold-hint="Hold to delete file" style="color:var(--red);"><span>Delete</span></button>
       </div>
       <div class="file-pills" id="filePills"></div>
       <textarea id="editor" spellcheck="false" oninput="saveEditorContent()"></textarea>
@@ -855,7 +1251,7 @@
           <input class="field" id="nodeName" placeholder="Node name (e.g. Room-ESP32)" />
           <input class="field" id="nodeUrl" placeholder="Endpoint URL (e.g. http://192.168.1.45)" />
           <input class="field" id="nodeType" placeholder="Hardware type (e.g. ESP32-WROOM-32)" />
-          <button type="button" class="primary-pill" onclick="registerNode()">Add Hardware Node</button>
+          <button type="button" class="primary-pill magnetic" onclick="registerNode()">Add Hardware Node</button>
         </div>
         <div class="card">
           <div class="card-title">Connected Nodes</div>
@@ -871,7 +1267,7 @@
           <div class="card-title">Persistent Engineering Context</div>
           <div style="font-size:12.5px; color:var(--muted);">Saved preferences, hardware pinouts, and project rules injected into C7 sessions.</div>
           <textarea class="field" id="memoryInput" rows="8" placeholder="e.g. Prefer solder-free ESP32 wiring, FastAPI + SQLite backends, clean minimal UI..."></textarea>
-          <button type="button" class="primary-pill" onclick="saveMemory()">Save Context</button>
+          <button type="button" class="primary-pill magnetic" onclick="saveMemory()">Save Context</button>
         </div>
       </div>
     </section>
@@ -897,15 +1293,23 @@
         <span>Context Memory</span>
       </button>
       <div style="margin-top:auto; padding-top:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:6px;">
-        <button type="button" class="nav-item" onclick="newChat()"><span>+ New Chat</span></button>
-        <button type="button" class="nav-item" onclick="toggleDrawer(false); openAuthModal();"><span>Account &amp; Sync</span></button>
-      <button type="button" class="nav-item" onclick="toggleDrawer(false); openSettingsModal();"><span>Settings &amp; Theme</span></button>
+        <button type="button" class="nav-item hold-btn hold-accent" id="clearChatBtn" data-hold-hint="Hold to clear current chat"><span>+ New Chat</span></button>
+        <button type="button" class="nav-item" onclick="toggleDrawer(false); openAuthModal(this);"><span>Account &amp; Sync</span></button>
+      <button type="button" class="nav-item" onclick="toggleDrawer(false); openSettingsModal(this);"><span>Settings &amp; Theme</span></button>
       <div class="threads-sec">
         <div class="threads-hdr">
-          <span>Chat History</span>
-          <button type="button" class="thread-new-btn" onclick="startNewThread(); toggleDrawer(false);">+ New</button>
+          <span>History</span>
+          <div class="threads-hdr-actions">
+            <div class="search-expand" id="threadSearchWrap">
+              <button type="button" class="search-expand-btn" onclick="expandThreadSearch(true)" aria-label="Search chats">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              </button>
+              <input type="text" id="threadSearch" class="thread-search" placeholder="Search..." oninput="onThreadSearchInput()" onblur="collapseThreadSearchIfEmpty()" onkeydown="if(event.key==='Escape'){clearThreadSearch(true);}">
+              <button type="button" class="search-clear-btn" onclick="clearThreadSearch(false)" aria-label="Clear search">✕</button>
+            </div>
+            <button type="button" class="thread-new-btn" onclick="startNewThread(); toggleDrawer(false);">+ New</button>
+          </div>
         </div>
-        <input type="text" id="threadSearch" class="thread-search" placeholder="Search chats..." oninput="renderThreadList()">
         <div class="thread-list" id="threadList"></div>
       </div>
       </div>
@@ -921,7 +1325,7 @@
       </div>
       <div style="font-size:12px;color:var(--muted);">Choose a studio theme for C7. Saved automatically on this device.</div>
       <div class="theme-grid">
-        <button type="button" class="theme-card" data-theme-pick="hardware" onclick="setC7Theme('hardware')">
+        <button type="button" class="theme-card squash-toggle vel-tilt" data-theme-pick="hardware" onclick="setC7Theme('hardware', this)">
           <div class="theme-meta">
             <strong>Hardware Studio</strong>
             <span>Matte charcoal, stone surfaces, signal orange</span>
@@ -932,7 +1336,7 @@
             <span class="theme-dot" style="background:#ff5722;"></span>
           </div>
         </button>
-        <button type="button" class="theme-card" data-theme-pick="graphite" onclick="setC7Theme('graphite')">
+        <button type="button" class="theme-card squash-toggle vel-tilt" data-theme-pick="graphite" onclick="setC7Theme('graphite', this)">
           <div class="theme-meta">
             <strong>Swiss Graphite</strong>
             <span>Deep neutral zinc, monochrome bone-white</span>
@@ -943,7 +1347,7 @@
             <span class="theme-dot" style="background:#f2f2f3;"></span>
           </div>
         </button>
-        <button type="button" class="theme-card" data-theme-pick="paper" onclick="setC7Theme('paper')">
+        <button type="button" class="theme-card squash-toggle vel-tilt" data-theme-pick="paper" onclick="setC7Theme('paper', this)">
           <div class="theme-meta">
             <strong>Warm Paper</strong>
             <span>Alabaster notebook light, ink &amp; terracotta</span>
@@ -956,7 +1360,7 @@
         </button>
       </div>
       <div class="backup-row">
-        <button type="button" class="ws-btn" id="cloudSyncBtn" onclick="syncCloudNow()">Cloud Sync</button>
+        <button type="button" class="ws-btn btn-prog" id="cloudSyncBtn" onclick="syncCloudNow(this)">Cloud Sync</button>
         <button type="button" class="ws-btn" onclick="exportThreadsJson()">Export Chats</button>
         <button type="button" class="ws-btn" onclick="document.getElementById('importThreadsInput').click()">Import Chats</button>
         <input type="file" id="importThreadsInput" accept=".json" style="display:none" onchange="importThreadsJson(this.files[0]); this.value='';">
@@ -975,14 +1379,14 @@
         <div style="display:flex; flex-direction:column; gap:8px;">
           <input class="field" id="authName" placeholder="Display name" />
           <input class="field" id="authEmail" type="email" placeholder="Gmail address" />
-          <button type="button" class="primary-pill" onclick="sendOtp()">Send 6-Digit OTP</button>
+          <button type="button" class="primary-pill magnetic btn-prog" onclick="sendOtp(this)">Send 6-Digit OTP</button>
           <input class="field" id="authOtp" placeholder="Enter 6-digit OTP" maxlength="6" />
-          <button type="button" class="ws-btn" style="height:38px; text-align:center;" onclick="verifyOtp()">Verify &amp; Sign In</button>
+          <button type="button" class="ws-btn btn-prog" style="height:38px; text-align:center;" onclick="verifyOtp(this)">Verify &amp; Sign In</button>
         </div>
       </div>
       <div id="authSignedIn" style="display:none; flex-direction:column; gap:8px;">
         <div id="authUserInfo" style="font-size:13px; color:var(--text-dim);"></div>
-        <button type="button" class="ws-btn" style="height:38px;" onclick="syncAccountNow(false)">Sync Workspace &amp; History Now</button>
+        <button type="button" class="ws-btn btn-prog" style="height:38px;" onclick="syncAccountNow(false, this)">Sync Workspace &amp; History Now</button>
         <button type="button" class="ws-btn" style="height:38px; color:var(--red);" onclick="signOut()">Sign Out</button>
       </div>
       <div id="authStatus" style="font-family:var(--mono); font-size:11.5px; color:var(--muted);"></div>
@@ -998,7 +1402,7 @@
       </div>
       <div style="display:flex; gap:8px; align-items:center;">
         <select id="snapshotSelect" onchange="renderSelectedDiff()" class="field" style="flex:1;"></select>
-        <button type="button" class="primary-pill" onclick="rollbackToSelected()">↺ Rollback</button>
+        <button type="button" class="primary-pill hold-btn hold-accent magnetic" id="rollbackBtn" data-hold-hint="Hold to rollback snapshot"><span>↺ Rollback</span></button>
       </div>
       <div id="diffContainer" style="flex:1; overflow-y:auto; max-height:56dvh;"></div>
     </div>
@@ -1016,8 +1420,8 @@
       <input class="field" id="ghTokenInput" type="password" placeholder="GitHub Token (ghp_... for private pull &amp; push)" />
       <input class="field" id="ghCommitMsg" placeholder="Commit message (for Push)" />
       <div style="display:flex; gap:8px;">
-        <button type="button" class="ws-btn" style="flex:1; text-align:center; height:38px;" onclick="pullFromGitHub()">↓ Pull Repo</button>
-        <button type="button" class="primary-pill" style="flex:1;" onclick="pushToGitHub()">↑ Push Commit</button>
+        <button type="button" class="ws-btn btn-prog" style="flex:1; text-align:center; height:38px;" onclick="pullFromGitHub(this)">↓ Pull Repo</button>
+        <button type="button" class="primary-pill magnetic btn-prog" style="flex:1;" onclick="pushToGitHub(this)">↑ Push Commit</button>
       </div>
       <div id="ghSyncStatus" style="font-size:11.5px; font-family:var(--mono); color:var(--muted); white-space:pre-wrap;"></div>
     </div>
@@ -1055,17 +1459,363 @@
     const editor = document.getElementById("editor");
     const terminal = document.getElementById("terminal");
 
+    /* --- PERFORMANCE & 10 MICRO-INTERACTION HELPERS --- */
+    const _prefersReducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const _isFinePointer = window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    const C7_LIKED_KEY = "c7_liked_msgs_v1";
+    let _lhClipSeq = 0;
+    let _holdHintTimer = null;
+    let _chatUserScrolledUp = false;
+    let _likedSet = new Set();
+    try {
+      const savedLikes = JSON.parse(localStorage.getItem(C7_LIKED_KEY) || "[]");
+      if (Array.isArray(savedLikes)) _likedSet = new Set(savedLikes);
+    } catch (_) {}
+
+    function _hashMsgKey(txt) {
+      const s = String(txt || "").slice(0, 260) + ":" + String(txt || "").length;
+      let h = 2166136261;
+      for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return "m" + (h >>> 0).toString(36);
+    }
+
+    function _saveLikedSet() {
+      const arr = Array.from(_likedSet).slice(-150);
+      try { localStorage.setItem(C7_LIKED_KEY, JSON.stringify(arr)); } catch (_) {}
+    }
+
+    function isChatNearBottom(threshold = 110) {
+      return (chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight) <= threshold;
+    }
+
+    function scrollChatInstant() {
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    chatBox.addEventListener("scroll", () => {
+      _chatUserScrolledUp = !isChatNearBottom(120);
+    }, { passive: true });
+
+    /* 01. Toggle Squash */
+    function triggerSquash(el) {
+      if (!el || _prefersReducedMotion) return;
+      el.classList.remove("is-squashing");
+      void el.offsetWidth;
+      el.classList.add("is-squashing");
+      clearTimeout(el._squashT);
+      el._squashT = setTimeout(() => el.classList.remove("is-squashing"), 380);
+    }
+
+    /* 02. Hold to Confirm */
+    function showHoldHint(msg) {
+      let el = document.getElementById("c7HoldHint");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "c7HoldHint";
+        el.className = "hold-hint";
+        document.body.appendChild(el);
+      }
+      el.textContent = msg || "Hold to confirm";
+      el.classList.add("show");
+      clearTimeout(_holdHintTimer);
+      _holdHintTimer = setTimeout(() => el.classList.remove("show"), 1300);
+    }
+
+    function attachHoldToConfirm(btn, onConfirm, holdMs = 650) {
+      if (!btn || btn.dataset.holdBound === "1") return;
+      btn.dataset.holdBound = "1";
+      let timer = null;
+      let fired = false;
+      const hint = btn.dataset.holdHint || "Hold to confirm";
+
+      const cancel = (showTip) => {
+        const wasHolding = timer !== null;
+        clearTimeout(timer);
+        timer = null;
+        btn.classList.remove("is-holding");
+        if (wasHolding && !fired && showTip) showHoldHint(hint);
+      };
+
+      const start = (e) => {
+        if (e.type === "pointerdown" && e.button !== undefined && e.button !== 0) return;
+        fired = false;
+        clearTimeout(timer);
+        btn.classList.add("is-holding");
+        timer = setTimeout(() => {
+          timer = null;
+          fired = true;
+          btn.classList.remove("is-holding");
+          btn.classList.add("is-confirmed");
+          if (navigator.vibrate) try { navigator.vibrate(14); } catch (_) {}
+          setTimeout(() => btn.classList.remove("is-confirmed"), 260);
+          onConfirm();
+        }, holdMs);
+      };
+
+      btn.addEventListener("pointerdown", start);
+      btn.addEventListener("pointerup", () => cancel(true));
+      btn.addEventListener("pointerleave", () => cancel(false));
+      btn.addEventListener("pointercancel", () => cancel(false));
+      btn.addEventListener("contextmenu", e => e.preventDefault());
+      btn.addEventListener("keydown", e => {
+        if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
+          e.preventDefault();
+          start(e);
+        }
+      });
+      btn.addEventListener("keyup", e => {
+        if (e.key === "Enter" || e.key === " ") cancel(true);
+      });
+    }
+
+    /* 03. Magnetic Button */
+    function bindMagneticButtons(root = document) {
+      if (!_isFinePointer || _prefersReducedMotion) return;
+      root.querySelectorAll(".magnetic").forEach(btn => {
+        if (btn.dataset.magBound === "1") return;
+        btn.dataset.magBound = "1";
+        btn.addEventListener("pointermove", e => {
+          const r = btn.getBoundingClientRect();
+          const dx = Math.max(-4.5, Math.min(4.5, (e.clientX - (r.left + r.width / 2)) * 0.22));
+          const dy = Math.max(-4.5, Math.min(4.5, (e.clientY - (r.top + r.height / 2)) * 0.22));
+          btn.classList.add("is-magnetized");
+          btn.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
+        });
+        btn.addEventListener("pointerleave", () => {
+          btn.classList.remove("is-magnetized");
+          btn.style.transform = "";
+        });
+      });
+    }
+
+    /* 04. Tab Pill Glide */
+    function updateModeGlide() {
+      const wrap = document.getElementById("modePills");
+      const glide = document.getElementById("modeGlide");
+      if (!wrap || !glide) return;
+      const active = wrap.querySelector(".mode-pill.active");
+      if (!active) return;
+      glide.style.width = active.offsetWidth + "px";
+      glide.style.transform = `translate3d(${Math.max(0, active.offsetLeft - 3)}px, 0, 0)`;
+      wrap.classList.add("glide-ready");
+    }
+
+    /* 05. Skeleton Handoff */
+    function createSkeletonHTML(widths = ["w-90", "w-72", "w-48"]) {
+      return `<div class="skel-wrap" aria-hidden="true">${widths.map(w => `<div class="skel-line ${w}"></div>`).join("")}</div>`;
+    }
+
+    /* 06. Button to Progress */
+    async function runBtnProgress(btn, asyncFn, opts = {}) {
+      if (!btn || btn.dataset.progBusy === "1") {
+        if (!btn) return asyncFn();
+        return;
+      }
+      btn.dataset.progBusy = "1";
+      clearTimeout(btn._progResetT);
+      if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+      const origHtml = btn.dataset.origHtml;
+      btn.classList.remove("is-success", "is-error");
+      btn.classList.add("btn-prog", "is-loading");
+      btn.innerHTML = `<span class="btn-spin" aria-hidden="true"></span><span>${opts.loadingText || "Working..."}</span>`;
+      try {
+        const res = await asyncFn();
+        const ok = opts.isOk ? opts.isOk(res) : res !== false;
+        btn.classList.remove("is-loading");
+        btn.classList.add(ok ? "is-success" : "is-error");
+        btn.textContent = ok ? (opts.okText || "✓ Done") : (opts.errText || "! Failed");
+        return res;
+      } catch (err) {
+        btn.classList.remove("is-loading");
+        btn.classList.add("is-error");
+        btn.textContent = opts.errText || "! Error";
+        throw err;
+      } finally {
+        btn.dataset.progBusy = "0";
+        btn._progResetT = setTimeout(() => {
+          btn.classList.remove("is-loading", "is-success", "is-error");
+          btn.innerHTML = origHtml;
+        }, opts.resetMs || 1500);
+      }
+    }
+
+    /* 07. Origin-Aware Menu */
+    function applyOriginFromTrigger(overlayEl, panelSelector, triggerEl) {
+      if (!overlayEl) return;
+      const panel = overlayEl.querySelector(panelSelector);
+      if (!panel) return;
+      if (!triggerEl || typeof triggerEl.getBoundingClientRect !== "function") {
+        panel.style.setProperty("--origin-x", "50%");
+        panel.style.setProperty("--origin-y", "50%");
+        return;
+      }
+      const tr = triggerEl.getBoundingClientRect();
+      const pr = panel.getBoundingClientRect();
+      const tx = tr.left + tr.width / 2;
+      const ty = tr.top + tr.height / 2;
+      const ox = pr.width > 0 ? Math.max(-40, Math.min(pr.width + 40, tx - pr.left)) : pr.width / 2;
+      const oy = pr.height > 0 ? Math.max(-40, Math.min(pr.height + 40, ty - pr.top)) : pr.height / 2;
+      panel.style.setProperty("--origin-x", `${ox.toFixed(1)}px`);
+      panel.style.setProperty("--origin-y", `${oy.toFixed(1)}px`);
+    }
+
+    /* 08. Search Expand */
+    function expandThreadSearch(focusInput) {
+      const wrap = document.getElementById("threadSearchWrap");
+      const inp = document.getElementById("threadSearch");
+      if (!wrap || !inp) return;
+      wrap.classList.add("expanded");
+      wrap.classList.toggle("has-text", !!inp.value.trim());
+      if (focusInput) setTimeout(() => inp.focus(), 60);
+    }
+
+    function onThreadSearchInput() {
+      const wrap = document.getElementById("threadSearchWrap");
+      const inp = document.getElementById("threadSearch");
+      if (wrap && inp) wrap.classList.toggle("has-text", !!inp.value.trim());
+      if (typeof renderThreadList === "function") renderThreadList();
+    }
+
+    function collapseThreadSearchIfEmpty() {
+      const wrap = document.getElementById("threadSearchWrap");
+      const inp = document.getElementById("threadSearch");
+      if (!wrap || !inp) return;
+      setTimeout(() => {
+        if (!inp.value.trim() && document.activeElement !== inp) {
+          wrap.classList.remove("expanded", "has-text");
+        }
+      }, 120);
+    }
+
+    function clearThreadSearch(collapse) {
+      const wrap = document.getElementById("threadSearchWrap");
+      const inp = document.getElementById("threadSearch");
+      if (!inp) return;
+      inp.value = "";
+      if (wrap) wrap.classList.remove("has-text");
+      if (typeof renderThreadList === "function") renderThreadList();
+      if (collapse) {
+        inp.blur();
+        if (wrap) wrap.classList.remove("expanded");
+      } else {
+        inp.focus();
+      }
+    }
+
+    /* 09. Velocity Tilt */
+    function bindVelocityTilt(root = document) {
+      if (!_isFinePointer || _prefersReducedMotion) return;
+      root.querySelectorAll(".vel-tilt").forEach(el => {
+        if (el.dataset.tiltBound === "1") return;
+        el.dataset.tiltBound = "1";
+        let lastX = 0, lastY = 0, lastT = 0, resetT = null;
+        el.addEventListener("pointerenter", e => {
+          lastX = e.clientX;
+          lastY = e.clientY;
+          lastT = performance.now();
+        });
+        el.addEventListener("pointermove", e => {
+          const now = performance.now();
+          const dt = Math.max(12, now - lastT);
+          const vx = (e.clientX - lastX) / dt;
+          const vy = (e.clientY - lastY) / dt;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          lastT = now;
+          const rx = Math.max(-4.5, Math.min(4.5, -vy * 6.5));
+          const ry = Math.max(-4.5, Math.min(4.5, vx * 6.5));
+          el.classList.add("is-tilting");
+          el.style.setProperty("--tilt-x", `${rx.toFixed(2)}deg`);
+          el.style.setProperty("--tilt-y", `${ry.toFixed(2)}deg`);
+          clearTimeout(resetT);
+          resetT = setTimeout(() => {
+            el.classList.remove("is-tilting");
+            el.style.setProperty("--tilt-x", "0deg");
+            el.style.setProperty("--tilt-y", "0deg");
+          }, 110);
+        });
+        el.addEventListener("pointerleave", () => {
+          clearTimeout(resetT);
+          el.classList.remove("is-tilting");
+          el.style.setProperty("--tilt-x", "0deg");
+          el.style.setProperty("--tilt-y", "0deg");
+        });
+      });
+    }
+
+    /* 10. Liquid Heart */
+    function createLiquidHeartBtn(msgText) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "liq-heart";
+      btn.setAttribute("aria-label", "Save response");
+      const clipId = "lh_clip_" + (++_lhClipSeq);
+      const key = _hashMsgKey(msgText);
+      const isLiked = _likedSet.has(key);
+      if (isLiked) btn.classList.add("liked");
+      btn.setAttribute("aria-pressed", isLiked ? "true" : "false");
+      btn.innerHTML =
+        `<svg viewBox="0 0 24 24" aria-hidden="true">` +
+          `<defs><clipPath id="${clipId}"><path d="M12 20.4s-7.2-4.6-9.1-8.8C1.5 8.6 3.5 5 7.2 5c2 0 3.7 1.1 4.8 2.8C13.1 6.1 14.8 5 16.8 5c3.7 0 5.7 3.6 4.3 6.6-1.9 4.2-9.1 8.8-9.1 8.8z"/></clipPath></defs>` +
+          `<g clip-path="url(#${clipId})">` +
+            `<g class="lh-liquid">` +
+              `<path class="lh-wave" d="M-2 7 Q4 4 10 7 T22 7 T34 7 T46 7 V25 H-2 Z"/>` +
+            `</g>` +
+          `</g>` +
+          `<path class="lh-outline" d="M12 20.4s-7.2-4.6-9.1-8.8C1.5 8.6 3.5 5 7.2 5c2 0 3.7 1.1 4.8 2.8C13.1 6.1 14.8 5 16.8 5c3.7 0 5.7 3.6 4.3 6.6-1.9 4.2-9.1 8.8-9.1 8.8z"/>` +
+        `</svg>` +
+        `<span class="lh-drops" aria-hidden="true">` +
+          `<i style="--dx:-11px;--dy:-12px"></i>` +
+          `<i style="--dx:11px;--dy:-11px"></i>` +
+          `<i style="--dx:-13px;--dy:4px"></i>` +
+          `<i style="--dx:13px;--dy:3px"></i>` +
+        `</span>`;
+      btn.onclick = () => {
+        const curKey = btn.dataset.msgKey || key;
+        const nextLiked = !btn.classList.contains("liked");
+        btn.classList.toggle("liked", nextLiked);
+        btn.setAttribute("aria-pressed", nextLiked ? "true" : "false");
+        if (nextLiked) {
+          _likedSet.add(curKey);
+          btn.classList.remove("burst");
+          void btn.offsetWidth;
+          btn.classList.add("burst");
+          setTimeout(() => btn.classList.remove("burst"), 500);
+        } else {
+          _likedSet.delete(curKey);
+        }
+        _saveLikedSet();
+      };
+      btn.dataset.msgKey = key;
+      return btn;
+    }
+
     function initApp() {
       document.getElementById("memoryInput").value = memoryText;
       setMode(modelMode);
       updateAuthUI();
       renderChat();
       renderWorkspace();
+      bindMagneticButtons();
+      bindVelocityTilt();
+      attachHoldToConfirm(document.getElementById("deleteFileBtn"), () => deleteCurrentFile(true));
+      attachHoldToConfirm(document.getElementById("rollbackBtn"), () => rollbackToSelected(true));
+      attachHoldToConfirm(document.getElementById("clearChatBtn"), () => newChat(true));
+      window.addEventListener("resize", updateModeGlide);
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(updateModeGlide);
+      }
+      requestAnimationFrame(updateModeGlide);
       if (authToken) refreshSession();
     }
 
-    function toggleDrawer(open) {
-      document.getElementById("drawerBg").classList.toggle("open", open);
+    function toggleDrawer(open, triggerEl) {
+      const bg = document.getElementById("drawerBg");
+      if (open) applyOriginFromTrigger(bg, ".drawer", triggerEl);
+      bg.classList.toggle("open", open);
     }
 
     function switchView(viewId, navId) {
@@ -1084,6 +1834,7 @@
       document.querySelectorAll(".mode-pill").forEach(p => {
         p.classList.toggle("active", p.dataset.mode === m);
       });
+      requestAnimationFrame(updateModeGlide);
     }
 
     function toggleHeal() {
@@ -1091,6 +1842,7 @@
       const btn = document.getElementById("healBtn");
       btn.textContent = "Auto-Heal: " + (autoHeal ? "ON" : "OFF");
       btn.classList.toggle("on", autoHeal);
+      triggerSquash(btn);
     }
 
     function autoGrow(el) {
@@ -1242,41 +1994,84 @@
       setTimeout(() => btn.textContent = "Copy", 1400);
     }
 
+    function createUserRow(m, isNew) {
+      const row = document.createElement("div");
+      row.className = "msg-row" + (isNew ? " is-new" : "");
+      const b = document.createElement("div");
+      b.className = "msg-user";
+      if (m.image) {
+        const im = document.createElement("img");
+        im.src = m.image;
+        im.loading = "lazy";
+        im.decoding = "async";
+        b.appendChild(im);
+      }
+      const span = document.createElement("div");
+      span.textContent = m.content;
+      b.appendChild(span);
+      row.appendChild(b);
+      return row;
+    }
+
+    function createAiHeader(statusText, isLive, heartText) {
+      const hdr = document.createElement("div");
+      hdr.className = "ai-hdr";
+      const orb = document.createElement("span");
+      orb.className = "ai-orb" + (isLive ? " live" : "");
+      const name = document.createElement("span");
+      name.className = "ai-name";
+      name.textContent = "C7";
+      hdr.appendChild(orb);
+      hdr.appendChild(name);
+      if (statusText !== null) {
+        const st = document.createElement("span");
+        st.className = "ai-status" + (isLive ? " streaming" : "");
+        st.textContent = statusText;
+        hdr.appendChild(st);
+      }
+      const right = document.createElement("div");
+      right.className = "ai-hdr-right";
+      const heart = createLiquidHeartBtn(heartText || "");
+      right.appendChild(heart);
+      hdr.appendChild(right);
+      return hdr;
+    }
+
     function renderChat() {
       document.getElementById("msgCountBadge").textContent = history.length;
       if (!history.length) {
         chatBox.innerHTML = "";
         chatBox.appendChild(emptyState);
         emptyState.style.display = "block";
+        bindVelocityTilt(emptyState);
         return;
       }
       emptyState.style.display = "none";
-      chatBox.innerHTML = "";
+      const frag = document.createDocumentFragment();
+      let hasMath = false;
       history.forEach(m => {
-        const row = document.createElement("div");
-        row.className = "msg-row";
         if (m.role === "user") {
-          const b = document.createElement("div");
-          b.className = "msg-user";
-          if (m.image) {
-            const im = document.createElement("img");
-            im.src = m.image;
-            b.appendChild(im);
-          }
-          const span = document.createElement("div");
-          span.textContent = m.content;
-          b.appendChild(span);
-          row.appendChild(b);
+          frag.appendChild(createUserRow(m, false));
         } else {
+          if (!hasMath && m.content && m.content.includes("$")) hasMath = true;
+          const row = document.createElement("div");
+          row.className = "msg-row";
           const ai = document.createElement("div");
           ai.className = "msg-ai";
-          ai.innerHTML = `<div class="ai-hdr"><span class="ai-orb"></span><span class="ai-name">C7</span></div><div class="ai-body">${formatMarkdown(m.content)}</div>`;
+          ai.appendChild(createAiHeader(null, false, m.content));
+          const body = document.createElement("div");
+          body.className = "ai-body";
+          body.innerHTML = formatMarkdown(m.content);
+          ai.appendChild(body);
           row.appendChild(ai);
+          frag.appendChild(row);
         }
-        chatBox.appendChild(row);
       });
-      renderMathNow(chatBox);
-      chatBox.scrollTop = chatBox.scrollHeight;
+      chatBox.innerHTML = "";
+      chatBox.appendChild(frag);
+      if (hasMath) renderMathNow(chatBox);
+      _chatUserScrolledUp = false;
+      scrollChatInstant();
     }
 
     function parseAndApplyFiles(rawText, commitToDisk) {
@@ -1298,7 +2093,7 @@
       }
     }
 
-    function openLivePreview(rawHtml) {
+    function openLivePreview(rawHtml, triggerEl) {
       const bridge = `
 <script>
 window.addEventListener("error", function(e) {
@@ -1318,12 +2113,14 @@ window.addEventListener("error", function(e) {
 <\/script>`;
       const injected = bridge + importMap + rawHtml;
       document.getElementById("previewFrame").srcdoc = injected;
-      document.getElementById("previewModal").classList.add("open");
+      const pm = document.getElementById("previewModal");
+      applyOriginFromTrigger(pm, ".modal-box", triggerEl);
+      pm.classList.add("open");
     }
 
     function appendArtifactCard(container, item) {
       const div = document.createElement("div");
-      div.className = "art-card";
+      div.className = "art-card vel-tilt";
       const isHtml = (item.filename || "").endsWith(".html");
       div.innerHTML =
         `<div><div class="art-name">${item.filename}</div><div class="art-sub">${item.size_kb || 0} KB • Generated</div></div>` +
@@ -1337,7 +2134,7 @@ window.addEventListener("error", function(e) {
         prevBtn.textContent = "▶ Preview";
         prevBtn.onclick = () => {
           const decoded = decodeURIComponent(escape(atob(item.b64)));
-          openLivePreview(decoded);
+          openLivePreview(decoded, prevBtn);
         };
         actions.appendChild(prevBtn);
       }
@@ -1358,6 +2155,7 @@ window.addEventListener("error", function(e) {
       };
       actions.appendChild(dlBtn);
       container.appendChild(div);
+      bindVelocityTilt(div.parentElement || container);
     }
 
     function appendIncompleteCard(container, msg) {
@@ -1439,62 +2237,113 @@ window.addEventListener("error", function(e) {
       inp.value = "";
       inp.style.height = "auto";
       clearImage();
-      renderChat();
+
+      // Optimistic UI: append only the new user row without wiping existing history DOM
+      emptyState.style.display = "none";
+      const greetEl = document.getElementById("c7UserGreeting");
+      if (greetEl) greetEl.remove();
+      document.getElementById("msgCountBadge").textContent = history.length;
+      chatBox.appendChild(createUserRow(userMsg, true));
 
       const sendBtn = document.getElementById("sendBtn");
       sendBtn.disabled = true;
+      sendBtn.classList.add("is-streaming");
 
       const row = document.createElement("div");
-      row.className = "msg-row";
+      row.className = "msg-row is-new";
       const aiDiv = document.createElement("div");
       aiDiv.className = "msg-ai";
-      aiDiv.innerHTML =
-        `<div class="ai-hdr"><span class="ai-orb live"></span><span class="ai-name">C7</span><span class="ai-status streaming">Routing...</span></div>` +
-        `<div class="think-wrap" style="display:none">` +
-          `<button type="button" class="think-toggle" onclick="this.parentElement.classList.toggle('open')"><span>Show reasoning</span><span class="think-chevron">▾</span></button>` +
-          `<div class="think-box"></div>` +
-        `</div>` +
-        `<div class="ai-body"></div>`;
+      aiDiv.appendChild(createAiHeader("Thinking...", true, ""));
+      const thinkWrap = document.createElement("div");
+      thinkWrap.className = "think-wrap";
+      thinkWrap.style.display = "none";
+      thinkWrap.innerHTML =
+        `<button type="button" class="think-toggle" onclick="this.parentElement.classList.toggle('open')"><span>Show reasoning</span><span class="think-chevron">▾</span></button>` +
+        `<div class="think-box"></div>`;
+      const bodyEl = document.createElement("div");
+      bodyEl.className = "ai-body";
+      bodyEl.innerHTML = createSkeletonHTML(["w-90", "w-72", "w-48"]);
+      aiDiv.appendChild(thinkWrap);
+      aiDiv.appendChild(bodyEl);
       row.appendChild(aiDiv);
       chatBox.appendChild(row);
-      chatBox.scrollTop = chatBox.scrollHeight;
+      _chatUserScrolledUp = false;
+      scrollChatInstant();
 
       const orbEl = aiDiv.querySelector(".ai-orb");
       const statusEl = aiDiv.querySelector(".ai-status");
-      const thinkWrap = aiDiv.querySelector(".think-wrap");
-      const thinkEl = aiDiv.querySelector(".think-box");
-      const bodyEl = aiDiv.querySelector(".ai-body");
+      const heartBtn = aiDiv.querySelector(".liq-heart");
+      const thinkEl = thinkWrap.querySelector(".think-box");
 
-      let fullAnswer = ""; let _lastStreamRender = 0;
+      let fullAnswer = "";
+      let _lastStreamRender = 0;
+      let _trailingTimer = null;
+      let _didHandoff = false;
       let fullThink = "";
       let hadError = false;
       let renderScheduled = false;
       let dirtyAnswer = false;
       let dirtyThink = false;
 
-      function flushStreamFrame() {
+      function clearSkeletonHandoff() {
+        if (_didHandoff) return;
+        _didHandoff = true;
+        bodyEl.innerHTML = "";
+        bodyEl.classList.add("handoff-in");
+      }
+
+      function renderAnswerPreservingCodeScroll(forceNow) {
+        if (!forceNow) {
+          const nowTs = performance.now();
+          const wait = 65 - (nowTs - _lastStreamRender);
+          if (wait > 0) {
+            if (!_trailingTimer) {
+              _trailingTimer = setTimeout(() => {
+                _trailingTimer = null;
+                if (dirtyAnswer || fullAnswer) {
+                  dirtyAnswer = false;
+                  renderAnswerPreservingCodeScroll(true);
+                }
+              }, wait);
+            }
+            return;
+          }
+        }
+        _lastStreamRender = performance.now();
+        clearSkeletonHandoff();
+        const prevPres = bodyEl.querySelectorAll(".code-pre");
+        const scrollOffsets = prevPres.length ? Array.from(prevPres, p => p.scrollLeft) : null;
+        bodyEl.innerHTML = formatMarkdown(fullAnswer);
+        if (scrollOffsets) {
+          const nextPres = bodyEl.querySelectorAll(".code-pre");
+          for (let i = 0; i < scrollOffsets.length && i < nextPres.length; i++) {
+            if (scrollOffsets[i] > 0) nextPres[i].scrollLeft = scrollOffsets[i];
+          }
+        }
+        if (!_chatUserScrolledUp) scrollChatInstant();
+      }
+
+      function flushStreamFrame(forceNow) {
         renderScheduled = false;
+        const hadThink = dirtyThink;
         if (dirtyThink) {
           dirtyThink = false;
           thinkWrap.style.display = "block";
           thinkWrap.classList.add("open");
           thinkEl.textContent = fullThink;
+          thinkEl.scrollTop = thinkEl.scrollHeight;
         }
         if (dirtyAnswer) {
           dirtyAnswer = false;
-          const _nowTs = performance.now();
-          if (_nowTs - _lastStreamRender > 85) {
-            _lastStreamRender = _nowTs;
-            bodyEl.innerHTML = formatMarkdown(fullAnswer);
-          }
+          renderAnswerPreservingCodeScroll(!!forceNow);
         }
-        chatBox.scrollTop = chatBox.scrollHeight;
+        if (!_chatUserScrolledUp && (hadThink || forceNow)) scrollChatInstant();
       }
 
       function scheduleRender() {
         if (!renderScheduled) {
           renderScheduled = true;
-          requestAnimationFrame(flushStreamFrame);
+          requestAnimationFrame(() => flushStreamFrame(false));
         }
       }
 
@@ -1546,38 +2395,50 @@ window.addEventListener("error", function(e) {
               dirtyAnswer = true;
               scheduleRender();
             } else if (evt.type === "artifact") {
-              flushStreamFrame();
+              flushStreamFrame(true);
               appendArtifactCard(aiDiv, evt);
-              chatBox.scrollTop = chatBox.scrollHeight;
+              if (!_chatUserScrolledUp) scrollChatInstant();
             } else if (evt.type === "exec") {
-              flushStreamFrame();
+              flushStreamFrame(true);
               appendExecCard(aiDiv, evt);
-              chatBox.scrollTop = chatBox.scrollHeight;
+              if (!_chatUserScrolledUp) scrollChatInstant();
             } else if (evt.type === "verification") {
-              flushStreamFrame();
+              flushStreamFrame(true);
               appendVerificationCard(aiDiv, evt);
-              chatBox.scrollTop = chatBox.scrollHeight;
+              if (!_chatUserScrolledUp) scrollChatInstant();
             } else if (evt.type === "stream_incomplete") {
-              flushStreamFrame();
+              flushStreamFrame(true);
               appendIncompleteCard(aiDiv, evt.message);
-              chatBox.scrollTop = chatBox.scrollHeight;
+              if (!_chatUserScrolledUp) scrollChatInstant();
             } else if (evt.type === "error") {
               hadError = true;
-              flushStreamFrame();
+              flushStreamFrame(true);
+              clearSkeletonHandoff();
               bodyEl.innerHTML += `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">${evt.text}</p>`;
             }
           }
         }
 
-        flushStreamFrame();
-        if (typeof bodyEl !== "undefined" && bodyEl && fullAnswer.trim()) {
+        clearTimeout(_trailingTimer);
+        flushStreamFrame(true);
+        if (fullAnswer.trim()) {
+          clearSkeletonHandoff();
           bodyEl.innerHTML = formatMarkdown(fullAnswer);
-          if (typeof renderMathNow === "function") renderMathNow(bodyEl);
+          if (fullAnswer.includes("$") && typeof renderMathNow === "function") renderMathNow(bodyEl);
+          if (heartBtn) {
+            const k = _hashMsgKey(fullAnswer);
+            heartBtn.dataset.msgKey = k;
+            if (_likedSet.has(k)) {
+              heartBtn.classList.add("liked");
+              heartBtn.setAttribute("aria-pressed", "true");
+            }
+          }
         }
         parseAndApplyFiles(fullAnswer, true);
         if (fullAnswer.trim()) {
           history.push({ role: "assistant", content: fullAnswer });
         } else if (!hadError) {
+          clearSkeletonHandoff();
           bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">Stream closed with 0 tokens. Check Render deploy status or API keys.</p>`;
         }
         localStorage.setItem("c7_history", JSON.stringify(history.slice(-40)));
@@ -1585,19 +2446,24 @@ window.addEventListener("error", function(e) {
         document.getElementById("msgCountBadge").textContent = history.length;
         if (authToken) syncAccountNow(true);
       } catch (err) {
+        clearTimeout(_trailingTimer);
+        clearSkeletonHandoff();
         bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12.5px;">${err.message}</p>`;
       } finally {
+        clearTimeout(_trailingTimer);
         orbEl.classList.remove("live");
         statusEl.classList.remove("streaming");
+        sendBtn.classList.remove("is-streaming");
         sendBtn.disabled = false;
       }
     }
 
-    function newChat() {
-      if (!confirm("Clear current chat thread?")) return;
+    function newChat(skipConfirm) {
+      if (!skipConfirm && !confirm("Clear current chat thread?")) return;
       history = [];
       localStorage.setItem("c7_history", "[]");
       renderChat();
+      if (typeof saveActiveThread === "function") saveActiveThread();
       toggleDrawer(false);
     }
 
@@ -1698,9 +2564,9 @@ window.addEventListener("error", function(e) {
       renderWorkspace();
     }
 
-    function deleteCurrentFile() {
+    function deleteCurrentFile(skipConfirm) {
       if (!activeFile || Object.keys(files).length <= 1) return alert("Keep at least one file.");
-      if (!confirm("Delete " + activeFile + "?")) return;
+      if (!skipConfirm && !confirm("Delete " + activeFile + "?")) return;
       saveCheckpoint("Deleted " + activeFile);
       delete files[activeFile];
       activeFile = Object.keys(files)[0];
@@ -1708,35 +2574,39 @@ window.addEventListener("error", function(e) {
       renderWorkspace();
     }
 
-    async function runCurrentFile() {
+    async function runCurrentFile(btn) {
       if (!activeFile) return;
       if (activeFile.endsWith(".html")) {
-        openLivePreview(files[activeFile]);
+        openLivePreview(files[activeFile], btn);
         return;
       }
-      terminal.style.color = "#8ab4f8";
-      terminal.textContent = "$ Building & testing " + activeFile + " in isolated sandbox...";
-      const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
-      const res = await fetch("/run", { method: "POST", headers: hdrs, body: JSON.stringify({ filename: activeFile, files }) });
-      const data = await res.json();
-      if (!res.ok) {
-        terminal.style.color = "#f87171";
-        terminal.textContent = "Error: " + (data.detail || "Build failed");
-        return;
-      }
-      lastBuildReport = data;
-      const lines = [];
-      lines.push("=== BUILD REPORT (" + (data.build_id || "run") + " • " + (data.duration_ms || 0) + "ms • " + (data.isolation || "sandbox") + ") ===");
-      if (data.dependencies && data.dependencies.length) lines.push("Dependencies: " + data.dependencies.join(", "));
-      if (data.tests && data.tests.total > 0) lines.push("Unit Tests: " + data.tests.passed + "/" + data.tests.total + " passed");
-      if (data.logs && data.logs.length) lines.push(data.logs.join("\n"));
-      lines.push("--- Output ---\n" + (data.output || "(No output)"));
-      if (data.diagnosis) {
-        lines.push("--- Diagnosis ---\n[" + data.diagnosis.error_type + "] " + data.diagnosis.message + "\nHint: " + data.diagnosis.hint);
-      }
-      terminal.style.color = data.ok ? "#34d399" : "#f87171";
-      terminal.textContent = lines.join("\n");
+      const runTask = async () => {
+        terminal.style.color = "#8ab4f8";
+        terminal.textContent = "$ Building & testing " + activeFile + " in isolated sandbox...";
+        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+        const res = await fetch("/run", { method: "POST", headers: hdrs, body: JSON.stringify({ filename: activeFile, files }) });
+        const data = await res.json();
+        if (!res.ok) {
+          terminal.style.color = "#f87171";
+          terminal.textContent = "Error: " + (data.detail || "Build failed");
+          return false;
+        }
+        lastBuildReport = data;
+        const lines = [];
+        lines.push("=== BUILD REPORT (" + (data.build_id || "run") + " • " + (data.duration_ms || 0) + "ms • " + (data.isolation || "sandbox") + ") ===");
+        if (data.dependencies && data.dependencies.length) lines.push("Dependencies: " + data.dependencies.join(", "));
+        if (data.tests && data.tests.total > 0) lines.push("Unit Tests: " + data.tests.passed + "/" + data.tests.total + " passed");
+        if (data.logs && data.logs.length) lines.push(data.logs.join("\n"));
+        lines.push("--- Output ---\n" + (data.output || "(No output)"));
+        if (data.diagnosis) {
+          lines.push("--- Diagnosis ---\n[" + data.diagnosis.error_type + "] " + data.diagnosis.message + "\nHint: " + data.diagnosis.hint);
+        }
+        terminal.style.color = data.ok ? "#34d399" : "#f87171";
+        terminal.textContent = lines.join("\n");
+        return !!data.ok;
+      };
+      return runBtnProgress(btn, runTask, { loadingText: "Running...", okText: "✓ Passed", errText: "! Failed" });
     }
 
     async function downloadZip() {
@@ -1752,7 +2622,7 @@ window.addEventListener("error", function(e) {
       a.click();
     }
 
-    async function openDiffModal() {
+    async function openDiffModal(triggerEl) {
       if (!checkpoints.length) saveCheckpoint("Initial baseline");
       const sel = document.getElementById("snapshotSelect");
       sel.innerHTML = "";
@@ -1764,7 +2634,9 @@ window.addEventListener("error", function(e) {
         opt.textContent = "#" + (realIdx + 1) + " • " + norm.ts + " (" + norm.label + ")";
         sel.appendChild(opt);
       });
-      document.getElementById("diffModal").classList.add("open");
+      const dm = document.getElementById("diffModal");
+      applyOriginFromTrigger(dm, ".modal-box", triggerEl);
+      dm.classList.add("open");
       await renderSelectedDiff();
     }
 
@@ -1773,7 +2645,7 @@ window.addEventListener("error", function(e) {
       const norm = normalizeCheckpoint(checkpoints[idx]);
       const box = document.getElementById("diffContainer");
       const title = document.getElementById("diffSummaryTitle");
-      box.innerHTML = "<div style='color:var(--muted);font-size:12.5px;'>Computing diff...</div>";
+      box.innerHTML = createSkeletonHTML(["w-90", "w-72", "w-90", "w-48"]);
       const res = await fetch("/workspace/diff", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1805,10 +2677,10 @@ window.addEventListener("error", function(e) {
       });
     }
 
-    function rollbackToSelected() {
+    function rollbackToSelected(skipConfirm) {
       const idx = parseInt(document.getElementById("snapshotSelect").value, 10);
       const norm = normalizeCheckpoint(checkpoints[idx]);
-      if (!confirm("Rollback workspace to snapshot #" + (idx + 1) + "?")) return;
+      if (!skipConfirm && !confirm("Rollback workspace to snapshot #" + (idx + 1) + "?")) return;
       saveCheckpoint("Before rollback");
       files = norm.files;
       activeFile = Object.keys(files)[0] || "";
@@ -1817,68 +2689,77 @@ window.addEventListener("error", function(e) {
       document.getElementById("diffModal").classList.remove("open");
     }
 
-    function openGitSyncModal() {
+    function openGitSyncModal(triggerEl) {
       document.getElementById("ghRepoInput").value = localStorage.getItem("c7_gh_repo") || "";
       document.getElementById("ghBranchInput").value = localStorage.getItem("c7_gh_branch") || "main";
       document.getElementById("ghTokenInput").value = localStorage.getItem("c7_gh_token") || "";
       document.getElementById("ghSyncStatus").textContent = "";
-      document.getElementById("gitSyncModal").classList.add("open");
+      const gm = document.getElementById("gitSyncModal");
+      applyOriginFromTrigger(gm, ".modal-box", triggerEl);
+      gm.classList.add("open");
     }
 
-    async function pullFromGitHub() {
+    async function pullFromGitHub(btn) {
       const repo = document.getElementById("ghRepoInput").value.trim();
       const branch = document.getElementById("ghBranchInput").value.trim() || "main";
       const token = document.getElementById("ghTokenInput").value.trim();
       const st = document.getElementById("ghSyncStatus");
       if (!repo) { st.textContent = "Enter owner/repo first."; return; }
-      localStorage.setItem("c7_gh_repo", repo);
-      localStorage.setItem("c7_gh_branch", branch);
-      if (token) localStorage.setItem("c7_gh_token", token);
-      st.textContent = "Pulling " + repo + "@" + branch + "...";
-      const res = await fetch("/github/pull", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ repo, branch, token })
-      });
-      const data = await res.json();
-      if (!res.ok) { st.textContent = "Pull failed: " + (data.detail || res.status); return; }
-      saveCheckpoint("Before GitHub pull");
-      files = data.files;
-      activeFile = Object.keys(files)[0] || "";
-      syncFiles();
-      renderWorkspace();
-      st.textContent = "Pulled " + Object.keys(data.files).length + " files (" + data.commit_sha + ")";
+      return runBtnProgress(btn, async () => {
+        localStorage.setItem("c7_gh_repo", repo);
+        localStorage.setItem("c7_gh_branch", branch);
+        if (token) localStorage.setItem("c7_gh_token", token);
+        st.textContent = "Pulling " + repo + "@" + branch + "...";
+        const res = await fetch("/github/pull", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ repo, branch, token })
+        });
+        const data = await res.json();
+        if (!res.ok) { st.textContent = "Pull failed: " + (data.detail || res.status); return false; }
+        saveCheckpoint("Before GitHub pull");
+        files = data.files;
+        activeFile = Object.keys(files)[0] || "";
+        syncFiles();
+        renderWorkspace();
+        st.textContent = "Pulled " + Object.keys(data.files).length + " files (" + data.commit_sha + ")";
+        return true;
+      }, { loadingText: "Pulling...", okText: "✓ Pulled", errText: "! Failed" });
     }
 
-    async function pushToGitHub() {
+    async function pushToGitHub(btn) {
       const repo = document.getElementById("ghRepoInput").value.trim();
       const branch = document.getElementById("ghBranchInput").value.trim() || "main";
       const token = document.getElementById("ghTokenInput").value.trim();
       const commit_message = document.getElementById("ghCommitMsg").value.trim() || "Sync from C7 Workspace";
       const st = document.getElementById("ghSyncStatus");
       if (!repo || !token) { st.textContent = "Repo and GitHub Token are required."; return; }
-      localStorage.setItem("c7_gh_repo", repo);
-      localStorage.setItem("c7_gh_branch", branch);
-      localStorage.setItem("c7_gh_token", token);
-      st.textContent = "Pushing " + Object.keys(files).length + " files...";
-      const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
-      const res = await fetch("/github/push", {
-        method: "POST",
-        headers: hdrs,
-        body: JSON.stringify({ repo, branch, token, commit_message, files })
-      });
-      const data = await res.json();
-      if (!res.ok) { st.textContent = "Push failed: " + (data.detail || res.status); return; }
-      saveCheckpoint("Pushed " + data.commit_sha);
-      st.textContent = "Pushed " + data.files_pushed + " files -> " + data.commit_sha;
+      return runBtnProgress(btn, async () => {
+        localStorage.setItem("c7_gh_repo", repo);
+        localStorage.setItem("c7_gh_branch", branch);
+        localStorage.setItem("c7_gh_token", token);
+        st.textContent = "Pushing " + Object.keys(files).length + " files...";
+        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+        const res = await fetch("/github/push", {
+          method: "POST",
+          headers: hdrs,
+          body: JSON.stringify({ repo, branch, token, commit_message, files })
+        });
+        const data = await res.json();
+        if (!res.ok) { st.textContent = "Push failed: " + (data.detail || res.status); return false; }
+        saveCheckpoint("Pushed " + data.commit_sha);
+        st.textContent = "Pushed " + data.files_pushed + " files -> " + data.commit_sha;
+        return true;
+      }, { loadingText: "Pushing...", okText: "✓ Pushed", errText: "! Failed" });
     }
 
     /* --- NODES & MEMORY --- */
     async function loadNodes() {
+      const box = document.getElementById("nodesList");
+      box.innerHTML = createSkeletonHTML(["w-72", "w-48"]);
       const res = await fetch("/nodes");
       const data = await res.json();
-      const box = document.getElementById("nodesList");
       const entries = Object.entries(data.nodes || {});
       if (!entries.length) {
         box.textContent = "No hardware nodes registered yet.";
@@ -1923,10 +2804,12 @@ window.addEventListener("error", function(e) {
     }
 
     /* --- AUTH & TURSO CLOUD SYNC --- */
-    function openAuthModal() {
+    function openAuthModal(triggerEl) {
       updateAuthUI();
       document.getElementById("authStatus").textContent = "";
-      document.getElementById("authModal").classList.add("open");
+      const am = document.getElementById("authModal");
+      applyOriginFromTrigger(am, ".modal-box", triggerEl);
+      am.classList.add("open");
     }
 
     function updateAuthUI() {
@@ -1946,51 +2829,57 @@ window.addEventListener("error", function(e) {
       }
     }
 
-    async function sendOtp() {
+    async function sendOtp(btn) {
       const st = document.getElementById("authStatus");
       st.textContent = "Sending OTP...";
-      const res = await fetch("/auth/send-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: document.getElementById("authEmail").value,
-          name: document.getElementById("authName").value
-        })
-      });
-      const data = await res.json();
-      st.textContent = res.ok ? data.message : (data.detail || "Failed to send OTP.");
+      return runBtnProgress(btn, async () => {
+        const res = await fetch("/auth/send-otp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: document.getElementById("authEmail").value,
+            name: document.getElementById("authName").value
+          })
+        });
+        const data = await res.json();
+        st.textContent = res.ok ? data.message : (data.detail || "Failed to send OTP.");
+        return res.ok;
+      }, { loadingText: "Sending...", okText: "✓ Sent", errText: "! Failed" });
     }
 
-    async function verifyOtp() {
+    async function verifyOtp(btn) {
       const st = document.getElementById("authStatus");
       st.textContent = "Verifying...";
-      const res = await fetch("/auth/verify-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: document.getElementById("authEmail").value,
-          otp: document.getElementById("authOtp").value,
-          name: document.getElementById("authName").value
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) { st.textContent = data.detail || "Verification failed."; return; }
-      authToken = data.token;
-      currentUser = data.user;
-      localStorage.setItem("c7_token", authToken);
-      localStorage.setItem("c7_user", JSON.stringify(currentUser));
-      if (data.sync) {
-        if (data.sync.history && data.sync.history.length) history = data.sync.history;
-        if (data.sync.files && Object.keys(data.sync.files).length) files = data.sync.files;
-        if (data.sync.memory) memoryText = data.sync.memory;
-        localStorage.setItem("c7_history", JSON.stringify(history));
-        syncFiles();
-        document.getElementById("memoryInput").value = memoryText;
-      }
-      updateAuthUI();
-      renderChat();
-      renderWorkspace();
-      st.textContent = "Signed in as " + currentUser.name;
+      return runBtnProgress(btn, async () => {
+        const res = await fetch("/auth/verify-otp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: document.getElementById("authEmail").value,
+            otp: document.getElementById("authOtp").value,
+            name: document.getElementById("authName").value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) { st.textContent = data.detail || "Verification failed."; return false; }
+        authToken = data.token;
+        currentUser = data.user;
+        localStorage.setItem("c7_token", authToken);
+        localStorage.setItem("c7_user", JSON.stringify(currentUser));
+        if (data.sync) {
+          if (data.sync.history && data.sync.history.length) history = data.sync.history;
+          if (data.sync.files && Object.keys(data.sync.files).length) files = data.sync.files;
+          if (data.sync.memory) memoryText = data.sync.memory;
+          localStorage.setItem("c7_history", JSON.stringify(history));
+          syncFiles();
+          document.getElementById("memoryInput").value = memoryText;
+        }
+        updateAuthUI();
+        renderChat();
+        renderWorkspace();
+        st.textContent = "Signed in as " + currentUser.name;
+        return true;
+      }, { loadingText: "Verifying...", okText: "✓ Signed in", errText: "! Invalid" });
     }
 
     async function refreshSession() {
@@ -2002,16 +2891,23 @@ window.addEventListener("error", function(e) {
       updateAuthUI();
     }
 
-    async function syncAccountNow(silent) {
+    async function syncAccountNow(silent, btn) {
       if (!authToken) return;
-      const res = await fetch("/auth/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + authToken },
-        body: JSON.stringify({ history, files, memory: memoryText })
-      });
-      if (!silent) {
-        document.getElementById("authStatus").textContent = res.ok ? "Cloud sync complete." : "Sync failed.";
+      const task = async () => {
+        const res = await fetch("/auth/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + authToken },
+          body: JSON.stringify({ history, files, memory: memoryText })
+        });
+        if (!silent) {
+          document.getElementById("authStatus").textContent = res.ok ? "Cloud sync complete." : "Sync failed.";
+        }
+        return res.ok;
+      };
+      if (!silent && btn) {
+        return runBtnProgress(btn, task, { loadingText: "Syncing...", okText: "✓ Synced", errText: "! Failed" });
       }
+      return task();
     }
 
     function signOut() {
@@ -2046,7 +2942,7 @@ window.addEventListener("error", function(e) {
 
   </script>
   <script>
-    function setC7Theme(name) {
+    function setC7Theme(name, cardEl) {
       const valid = ["hardware", "graphite", "paper"];
       const theme = valid.includes(name) ? name : "hardware";
       document.documentElement.setAttribute("data-theme", theme);
@@ -2054,11 +2950,17 @@ window.addEventListener("error", function(e) {
       document.querySelectorAll("[data-theme-pick]").forEach(btn => {
         btn.classList.toggle("active", btn.getAttribute("data-theme-pick") === theme);
       });
+      if (cardEl) triggerSquash(cardEl);
+      if (typeof updateModeGlide === "function") requestAnimationFrame(updateModeGlide);
     }
-    function openSettingsModal() {
+    function openSettingsModal(triggerEl) {
       setC7Theme(localStorage.getItem("c7_theme") || "hardware");
       const m = document.getElementById("settingsModal");
-      if (m) m.classList.add("open");
+      if (m) {
+        applyOriginFromTrigger(m, ".modal-box", triggerEl);
+        m.classList.add("open");
+        bindVelocityTilt(m);
+      }
     }
     setC7Theme(localStorage.getItem("c7_theme") || "hardware");
   </script>
@@ -2162,9 +3064,10 @@ window.addEventListener("error", function(e) {
       ev.stopPropagation();
       const t = c7Threads.find(x => x.id === id);
       if (!t) return;
+      if (ev.currentTarget) triggerSquash(ev.currentTarget);
       t.pinned = !t.pinned;
       _persistThreads();
-      renderThreadList();
+      setTimeout(renderThreadList, 120);
     }
 
     function deleteThread(id, ev) {
@@ -2211,7 +3114,7 @@ window.addEventListener("error", function(e) {
             <div class="thread-meta">${count} msg${count === 1 ? "" : "s"}</div>
           </div>
           <div class="thread-acts">
-            <button type="button" class="thread-act" title="Pin" onclick="togglePinThread('${t.id}', event)">${pinIcon}</button>
+            <button type="button" class="thread-act squash-toggle" title="Pin" onclick="togglePinThread('${t.id}', event)">${pinIcon}</button>
             <button type="button" class="thread-act" title="Delete" onclick="deleteThread('${t.id}', event)">✕</button>
           </div>
         </div>`;
@@ -2328,15 +3231,13 @@ window.addEventListener("error", function(e) {
       }
     }
 
-    async function syncCloudNow() {
-      const btn = document.getElementById("cloudSyncBtn");
-      if (btn) btn.textContent = "Syncing...";
-      const okPull = await pullCloudThreads(true);
-      const okPush = okPull ? await pushCloudThreads() : false;
-      if (btn) {
-        btn.textContent = okPush ? "Synced ✓" : "Cloud Sync";
-        setTimeout(() => { btn.textContent = "Cloud Sync"; }, 1800);
-      }
+    async function syncCloudNow(btn) {
+      const targetBtn = btn || document.getElementById("cloudSyncBtn");
+      return runBtnProgress(targetBtn, async () => {
+        const okPull = await pullCloudThreads(true);
+        const okPush = okPull ? await pushCloudThreads() : false;
+        return okPush;
+      }, { loadingText: "Syncing...", okText: "✓ Synced", errText: "! Sign in" });
     }
 
     if (typeof _persistThreads === "function") {
