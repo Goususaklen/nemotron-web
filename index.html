@@ -1144,7 +1144,111 @@
       }
       .vel-tilt, .magnetic { transform: none !important; }
     }
+
+    /* --- RELIABILITY & POWER-USER CONTROLS --- */
+    .ai-act-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: color 0.16s ease, background 0.16s ease, transform 0.14s var(--spring);
+    }
+    .ai-act-btn:hover { background: var(--surface); color: var(--text-dim); }
+    .ai-act-btn:active { transform: scale(0.86); }
+    .ai-act-btn.ok { color: var(--emerald); }
+    .ai-act-btn svg { width: 13.5px; height: 13.5px; }
+
+    .scroll-down-btn {
+      position: absolute;
+      left: 50%;
+      bottom: calc(96px + env(safe-area-inset-bottom));
+      transform: translateX(-50%) translateY(10px) scale(0.92);
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 15;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+      transition: opacity 0.18s ease, transform 0.24s var(--spring), background 0.16s ease;
+    }
+    .scroll-down-btn.show {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+    .scroll-down-btn:hover { background: var(--surface-2); }
+
+    .ws-status-bar {
+      padding: 4px 14px;
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    #terminal { border-top: none; }
+
+    .c7-toast {
+      position: fixed;
+      left: 50%;
+      top: calc(64px + env(safe-area-inset-top));
+      transform: translateX(-50%) translateY(-10px);
+      max-width: min(92vw, 420px);
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-ui, 8px);
+      padding: 7px 12px;
+      font-size: 12.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 90;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      transition: opacity 0.2s ease, transform 0.24s var(--spring);
+    }
+    .c7-toast.show { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+    .c7-toast.ok { border-color: rgba(63, 185, 122, 0.45); }
+    .c7-toast.err { border-color: rgba(229, 83, 75, 0.5); color: var(--red); }
+    .c7-toast button {
+      border: none;
+      background: var(--gemini-tint);
+      color: var(--gemini-blue);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 5px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
   </style>
+  <meta name="theme-color" content="#141413" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23141413'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-family='monospace' font-weight='700' font-size='28' fill='%23ff5722'%3EC7%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
@@ -1204,6 +1308,11 @@
         </div>
       </div>
 
+      <!-- SCROLL TO BOTTOM PILL -->
+      <button type="button" class="scroll-down-btn" id="scrollDownBtn" onclick="scrollChatInstant(); this.classList.remove('show');" aria-label="Scroll to latest">
+        <span>↓</span><span>Latest</span>
+      </button>
+
       <!-- FLOATING COMPOSER -->
       <div class="composer-wrap">
         <div class="composer-inner">
@@ -1212,14 +1321,14 @@
             <span style="flex:1; font-size:12.5px; color:var(--text-dim);">Photo attached for Vision</span>
             <button type="button" class="ws-btn" onclick="clearImage()">Remove</button>
           </div>
-          <textarea id="promptInput" rows="1" placeholder="Ask C7 anything..." oninput="autoGrow(this)" onkeydown="handleKey(event)"></textarea>
+          <textarea id="promptInput" rows="1" placeholder="Ask C7 anything..." oninput="autoGrow(this); saveDraft();" onkeydown="handleKey(event)"></textarea>
           <div class="composer-tools">
             <div class="tool-group">
               <button type="button" class="mini-btn" onclick="document.getElementById('imgInput').click()">+ Photo</button>
               <button type="button" class="mini-btn" onclick="document.getElementById('binInput').click()">APK Inspect</button>
               <button type="button" class="mini-btn on squash-toggle" id="healBtn" onclick="toggleHeal()">Auto-Heal: ON</button>
             </div>
-            <button type="button" class="send-btn magnetic" id="sendBtn" onclick="sendMessage()" aria-label="Send">↑</button>
+            <button type="button" class="send-btn magnetic" id="sendBtn" onclick="onSendOrStopClick()" aria-label="Send">↑</button>
           </div>
         </div>
       </div>
@@ -1229,17 +1338,19 @@
     <section class="view" id="viewCode">
       <div class="ws-toolbar">
         <button type="button" class="ws-btn primary magnetic btn-prog" id="wsRunBtn" onclick="runCurrentFile(this)">▶ Build &amp; Test</button>
+        <button type="button" class="ws-btn btn-prog" id="wsVerifyBtn">✓ Verify</button>
         <button type="button" class="ws-btn" onclick="createNewFile()">+ File</button>
         <button type="button" class="ws-btn" onclick="addUnitTestFile()">+ Test</button>
         <button type="button" class="ws-btn" onclick="addRequirementsFile()">+ Deps</button>
         <button type="button" class="ws-btn" onclick="renameCurrentFile()">Rename</button>
         <button type="button" class="ws-btn" onclick="openDiffModal(this)">± Diff / Rollback</button>
         <button type="button" class="ws-btn" onclick="openGitSyncModal(this)">⇄ GitHub</button>
-        <button type="button" class="ws-btn" onclick="downloadZip()">↓ Export</button>
+        <button type="button" class="ws-btn" onclick="downloadZip(this)">↓ Export</button>
         <button type="button" class="ws-btn hold-btn" id="deleteFileBtn" data-hold-hint="Hold to delete file" style="color:var(--red);"><span>Delete</span></button>
       </div>
       <div class="file-pills" id="filePills"></div>
-      <textarea id="editor" spellcheck="false" oninput="saveEditorContent()"></textarea>
+      <textarea id="editor" spellcheck="false" oninput="saveEditorContent()" onkeydown="handleEditorKey(event)"></textarea>
+      <div class="ws-status-bar"><span id="wsFileMeta">main.py • 0 lines</span><span id="wsNetState">Online</span></div>
       <div id="terminal">$ C7 v2.1 Isolated Sandbox Console Ready.</div>
     </section>
 
@@ -1361,8 +1472,9 @@
       </div>
       <div class="backup-row">
         <button type="button" class="ws-btn btn-prog" id="cloudSyncBtn" onclick="syncCloudNow(this)">Cloud Sync</button>
-        <button type="button" class="ws-btn" onclick="exportThreadsJson()">Export Chats</button>
-        <button type="button" class="ws-btn" onclick="document.getElementById('importThreadsInput').click()">Import Chats</button>
+        <button type="button" class="ws-btn" onclick="exportActiveChatMd()">Export .md</button>
+        <button type="button" class="ws-btn" onclick="exportThreadsJson()">Backup JSON</button>
+        <button type="button" class="ws-btn" onclick="document.getElementById('importThreadsInput').click()">Import</button>
         <input type="file" id="importThreadsInput" accept=".json" style="display:none" onchange="importThreadsJson(this.files[0]); this.value='';">
       </div>
     </div>
@@ -1493,10 +1605,102 @@
 
     function scrollChatInstant() {
       chatBox.scrollTop = chatBox.scrollHeight;
+      const sdb = document.getElementById("scrollDownBtn");
+      if (sdb) sdb.classList.remove("show");
+    }
+
+    function escSafe(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    let _toastTimer = null;
+    function c7Toast(msg, kind = "", actionLabel = "", actionFn = null, ms = 2600) {
+      let el = document.getElementById("c7Toast");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "c7Toast";
+        el.className = "c7-toast";
+        document.body.appendChild(el);
+      }
+      el.className = "c7-toast show" + (kind ? " " + kind : "");
+      el.textContent = "";
+      const span = document.createElement("span");
+      span.textContent = msg;
+      el.appendChild(span);
+      if (actionLabel && typeof actionFn === "function") {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = actionLabel;
+        b.onclick = () => {
+          el.classList.remove("show");
+          actionFn();
+        };
+        el.appendChild(b);
+      }
+      clearTimeout(_toastTimer);
+      _toastTimer = setTimeout(() => el.classList.remove("show"), ms);
+    }
+
+    let _activeStreamCtrl = null;
+    let _draftTimer = null;
+    const C7_DRAFT_KEY = "c7_draft_v1";
+
+    function saveDraft() {
+      clearTimeout(_draftTimer);
+      _draftTimer = setTimeout(() => {
+        const inp = document.getElementById("promptInput");
+        if (!inp) return;
+        try {
+          if (inp.value) localStorage.setItem(C7_DRAFT_KEY, inp.value);
+          else localStorage.removeItem(C7_DRAFT_KEY);
+        } catch (_) {}
+      }, 200);
+    }
+
+    function restoreDraft() {
+      const inp = document.getElementById("promptInput");
+      if (!inp) return;
+      try {
+        const d = localStorage.getItem(C7_DRAFT_KEY);
+        if (d) { inp.value = d; autoGrow(inp); }
+      } catch (_) {}
+    }
+
+    function onSendOrStopClick() {
+      if (_activeStreamCtrl) {
+        _activeStreamCtrl.abort();
+        return;
+      }
+      sendMessage();
+    }
+
+    function setSendBtnStreaming(active) {
+      const btn = document.getElementById("sendBtn");
+      if (!btn) return;
+      btn.classList.toggle("is-streaming", !!active);
+      btn.textContent = active ? "■" : "↑";
+      btn.setAttribute("aria-label", active ? "Stop generating" : "Send");
+    }
+
+    function updateOnlineState() {
+      const on = navigator.onLine !== false;
+      const el = document.getElementById("wsNetState");
+      if (el) {
+        el.textContent = on ? "Online" : "Offline";
+        el.style.color = on ? "var(--muted)" : "var(--red)";
+      }
+      if (!on) c7Toast("You're offline. Messages saved locally until reconnected.", "err", "", null, 3500);
     }
 
     chatBox.addEventListener("scroll", () => {
       _chatUserScrolledUp = !isChatNearBottom(120);
+      const sdb = document.getElementById("scrollDownBtn");
+      if (sdb) sdb.classList.toggle("show", _chatUserScrolledUp && chatBox.scrollHeight > chatBox.clientHeight + 160);
     }, { passive: true });
 
     /* 01. Toggle Squash */
@@ -1795,6 +1999,8 @@
 
     function initApp() {
       document.getElementById("memoryInput").value = memoryText;
+      restoreDraft();
+      updateOnlineState();
       setMode(modelMode);
       updateAuthUI();
       renderChat();
@@ -1805,11 +2011,26 @@
       attachHoldToConfirm(document.getElementById("rollbackBtn"), () => rollbackToSelected(true));
       attachHoldToConfirm(document.getElementById("clearChatBtn"), () => newChat(true));
       window.addEventListener("resize", updateModeGlide);
+      window.addEventListener("online", () => { updateOnlineState(); c7Toast("Back online.", "ok"); });
+      window.addEventListener("offline", updateOnlineState);
+      document.addEventListener("keydown", e => {
+        if (e.key === "Escape") {
+          document.querySelectorAll(".modal-bg.open").forEach(m => m.classList.remove("open"));
+          toggleDrawer(false);
+        } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+          e.preventDefault();
+          toggleDrawer(true, document.querySelector(".topbar .icon-btn"));
+          expandThreadSearch(true);
+        }
+      });
       if (document.fonts && document.fonts.ready) {
         document.fonts.ready.then(updateModeGlide);
       }
       requestAnimationFrame(updateModeGlide);
       if (authToken) refreshSession();
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      }
     }
 
     function toggleDrawer(open, triggerEl) {
@@ -1884,16 +2105,24 @@
     async function handleBinaryInspect(e) {
       const file = e.target.files[0];
       if (!file) return;
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch("/reverse-inspect", { method: "POST", body: fd });
-      const data = await res.json();
-      saveCheckpoint("Inspected " + file.name);
-      files[data.filename] = data.report;
-      activeFile = data.filename;
-      syncFiles();
-      switchView("viewCode", "navCode");
-      e.target.value = "";
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        c7Toast("Inspecting " + file.name + "...");
+        const res = await fetch("/reverse-inspect", { method: "POST", body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Inspect failed (HTTP " + res.status + ")");
+        saveCheckpoint("Inspected " + file.name);
+        files[data.filename] = data.report;
+        activeFile = data.filename;
+        syncFiles();
+        switchView("viewCode", "navCode");
+        c7Toast("Report saved to " + data.filename, "ok");
+      } catch (err) {
+        c7Toast("Inspect error: " + err.message, "err");
+      } finally {
+        e.target.value = "";
+      }
     }
 
     function renderMathNow(el) {
@@ -2013,7 +2242,60 @@
       return row;
     }
 
-    function createAiHeader(statusText, isLive, heartText) {
+    function createCopyMsgBtn(getText) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ai-act-btn";
+      b.title = "Copy reply";
+      b.setAttribute("aria-label", "Copy reply");
+      const copySvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+      const checkSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+      b.innerHTML = copySvg;
+      b.onclick = async () => {
+        const txt = (typeof getText === "function" ? getText() : "") || "";
+        if (!txt) return;
+        try {
+          await navigator.clipboard.writeText(txt);
+          b.classList.add("ok");
+          b.innerHTML = checkSvg;
+          setTimeout(() => { b.classList.remove("ok"); b.innerHTML = copySvg; }, 1300);
+        } catch (_) {
+          c7Toast("Copy failed on this browser.", "err");
+        }
+      };
+      return b;
+    }
+
+    function createRegenBtn() {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ai-act-btn";
+      b.title = "Regenerate";
+      b.setAttribute("aria-label", "Regenerate response");
+      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+      b.onclick = () => regenerateLast();
+      return b;
+    }
+
+    function regenerateLast() {
+      if (_activeStreamCtrl) return;
+      if (!history.length) return;
+      while (history.length && history[history.length - 1].role === "assistant") {
+        history.pop();
+      }
+      const lastUser = history[history.length - 1];
+      if (!lastUser || lastUser.role !== "user") return;
+      const promptText = lastUser.content;
+      const prevImg = lastUser.image || "";
+      history.pop();
+      renderChat();
+      const inp = document.getElementById("promptInput");
+      inp.value = promptText;
+      if (prevImg) pendingImageB64 = prevImg;
+      sendMessage();
+    }
+
+    function createAiHeader(statusText, isLive, heartText, opts = {}) {
       const hdr = document.createElement("div");
       hdr.className = "ai-hdr";
       const orb = document.createElement("span");
@@ -2031,6 +2313,10 @@
       }
       const right = document.createElement("div");
       right.className = "ai-hdr-right";
+      const copyBtn = createCopyMsgBtn(opts.getCopyText || (() => heartText || ""));
+      if (!heartText && !opts.getCopyText) copyBtn.style.visibility = "hidden";
+      right.appendChild(copyBtn);
+      if (opts.allowRegen) right.appendChild(createRegenBtn());
       const heart = createLiquidHeartBtn(heartText || "");
       right.appendChild(heart);
       hdr.appendChild(right);
@@ -2049,7 +2335,7 @@
       emptyState.style.display = "none";
       const frag = document.createDocumentFragment();
       let hasMath = false;
-      history.forEach(m => {
+      history.forEach((m, idx) => {
         if (m.role === "user") {
           frag.appendChild(createUserRow(m, false));
         } else {
@@ -2058,7 +2344,7 @@
           row.className = "msg-row";
           const ai = document.createElement("div");
           ai.className = "msg-ai";
-          ai.appendChild(createAiHeader(null, false, m.content));
+          ai.appendChild(createAiHeader(null, false, m.content, { allowRegen: idx === history.length - 1 }));
           const body = document.createElement("div");
           body.className = "ai-body";
           body.innerHTML = formatMarkdown(m.content);
@@ -2088,6 +2374,13 @@
         if (commitToDisk) {
           saveCheckpoint("AI updated " + written.join(", "));
           syncFiles();
+          c7Toast(
+            `Saved ${written.length} file${written.length === 1 ? "" : "s"} to Workspace`,
+            "ok",
+            "Open →",
+            () => switchView("viewCode", "navCode"),
+            4200
+          );
         }
         renderWorkspace();
       }
@@ -2123,7 +2416,7 @@ window.addEventListener("error", function(e) {
       div.className = "art-card vel-tilt";
       const isHtml = (item.filename || "").endsWith(".html");
       div.innerHTML =
-        `<div><div class="art-name">${item.filename}</div><div class="art-sub">${item.size_kb || 0} KB • Generated</div></div>` +
+        `<div><div class="art-name">${escSafe(item.filename)}</div><div class="art-sub">${escSafe(item.size_kb || 0)} KB • Generated</div></div>` +
         `<div class="art-actions"></div>`;
       const actions = div.querySelector(".art-actions");
 
@@ -2152,6 +2445,7 @@ window.addEventListener("error", function(e) {
         a.href = URL.createObjectURL(blob);
         a.download = item.filename || "C7-output";
         a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
       };
       actions.appendChild(dlBtn);
       container.appendChild(div);
@@ -2164,8 +2458,8 @@ window.addEventListener("error", function(e) {
       div.style.borderLeftColor = "#fbbf24";
       div.innerHTML =
         `<div class="exec-hdr" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">` +
-          `<span>⏸️ ${msg || "Paused before emitting code files."}</span>` +
-          `<button type="button" class="copy-btn" style="background:var(--accent,#3b82f6);color:#fff;border:none;">↻ Continue Building</button>` +
+          `<span>⏸️ ${escSafe(msg || "Paused before emitting code files.")}</span>` +
+          `<button type="button" class="copy-btn" style="background:var(--gemini-blue);color:var(--accent-fg);border:none;">↻ Continue Building</button>` +
         `</div>`;
       div.querySelector("button").onclick = () => {
         const inp = document.getElementById("promptInput") || document.querySelector("textarea");
@@ -2185,7 +2479,7 @@ window.addEventListener("error", function(e) {
       div.style.borderLeftColor = ok ? "var(--emerald)" : (item.status === "UNVERIFIED" ? "#fbbf24" : "var(--red)");
       div.innerHTML =
         `<div class="exec-hdr" style="display:flex;justify-content:space-between;align-items:center;">` +
-          `<span><strong>Verification: ${item.status}</strong> (${item.passed} passed, ${item.failed} failed, ${item.skipped} skipped • ${item.execution_time}s)</span>` +
+          `<span><strong>Verification: ${escSafe(item.status)}</strong> (${escSafe(item.passed)} passed, ${escSafe(item.failed)} failed, ${escSafe(item.skipped)} skipped • ${escSafe(item.execution_time)}s)</span>` +
           `<button type="button" class="copy-btn">↓ report.json</button>` +
         `</div>` +
         `<div class="exec-out"></div>`;
@@ -2197,6 +2491,7 @@ window.addEventListener("error", function(e) {
         a.href = URL.createObjectURL(blob);
         a.download = "verification_report.json";
         a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
       };
       container.appendChild(div);
     }
@@ -2208,7 +2503,7 @@ window.addEventListener("error", function(e) {
       if (item.duration_ms) meta.push(item.duration_ms + "ms");
       if (item.tests && item.tests.total > 0) meta.push("Tests " + item.tests.passed + "/" + item.tests.total);
       const badge = meta.length ? " (" + meta.join(" • ") + ")" : "";
-      div.innerHTML = `<div class="exec-hdr"><strong>${item.ok ? "Build Passed" : "Build Failed"}:</strong> ${item.file}${badge}</div><div class="exec-out"></div>`;
+      div.innerHTML = `<div class="exec-hdr"><strong>${item.ok ? "Build Passed" : "Build Failed"}:</strong> ${escSafe(item.file)}${escSafe(badge)}</div><div class="exec-out"></div>`;
       let rawOut = item.output || "";
       let bodyText = rawOut;
       if (!item.ok && rawOut) {
@@ -2225,6 +2520,7 @@ window.addEventListener("error", function(e) {
     }
 
     async function sendMessage() {
+      if (_activeStreamCtrl) return;
       const inp = document.getElementById("promptInput");
       const text = inp.value.trim();
       if (!text && !pendingImageB64) return;
@@ -2236,6 +2532,7 @@ window.addEventListener("error", function(e) {
       const imgToSend = pendingImageB64;
       inp.value = "";
       inp.style.height = "auto";
+      try { localStorage.removeItem(C7_DRAFT_KEY); } catch (_) {}
       clearImage();
 
       // Optimistic UI: append only the new user row without wiping existing history DOM
@@ -2245,15 +2542,16 @@ window.addEventListener("error", function(e) {
       document.getElementById("msgCountBadge").textContent = history.length;
       chatBox.appendChild(createUserRow(userMsg, true));
 
-      const sendBtn = document.getElementById("sendBtn");
-      sendBtn.disabled = true;
-      sendBtn.classList.add("is-streaming");
+      const streamCtrl = new AbortController();
+      _activeStreamCtrl = streamCtrl;
+      setSendBtnStreaming(true);
 
+      let fullAnswer = "";
       const row = document.createElement("div");
       row.className = "msg-row is-new";
       const aiDiv = document.createElement("div");
       aiDiv.className = "msg-ai";
-      aiDiv.appendChild(createAiHeader("Thinking...", true, ""));
+      aiDiv.appendChild(createAiHeader("Thinking...", true, "", { getCopyText: () => fullAnswer }));
       const thinkWrap = document.createElement("div");
       thinkWrap.className = "think-wrap";
       thinkWrap.style.display = "none";
@@ -2273,14 +2571,15 @@ window.addEventListener("error", function(e) {
       const orbEl = aiDiv.querySelector(".ai-orb");
       const statusEl = aiDiv.querySelector(".ai-status");
       const heartBtn = aiDiv.querySelector(".liq-heart");
+      const copyBtnEl = aiDiv.querySelector(".ai-act-btn");
       const thinkEl = thinkWrap.querySelector(".think-box");
 
-      let fullAnswer = "";
       let _lastStreamRender = 0;
       let _trailingTimer = null;
       let _didHandoff = false;
       let fullThink = "";
       let hadError = false;
+      let wasAborted = false;
       let renderScheduled = false;
       let dirtyAnswer = false;
       let dirtyThink = false;
@@ -2355,6 +2654,7 @@ window.addEventListener("error", function(e) {
         const res = await fetch("/chat", {
           method: "POST",
           headers: hdrs,
+          signal: streamCtrl.signal,
           body: JSON.stringify({
             messages: apiMessages,
             files,
@@ -2383,7 +2683,8 @@ window.addEventListener("error", function(e) {
 
           for (const line of lines) {
             if (!line.trim()) continue;
-            const evt = JSON.parse(line);
+            let evt;
+            try { evt = JSON.parse(line); } catch (_) { continue; }
             if (evt.type === "status") {
               statusEl.textContent = evt.text;
             } else if (evt.type === "thinking") {
@@ -2414,7 +2715,7 @@ window.addEventListener("error", function(e) {
               hadError = true;
               flushStreamFrame(true);
               clearSkeletonHandoff();
-              bodyEl.innerHTML += `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">${evt.text}</p>`;
+              bodyEl.innerHTML += `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">${escSafe(evt.text)}</p>`;
             }
           }
         }
@@ -2425,6 +2726,7 @@ window.addEventListener("error", function(e) {
           clearSkeletonHandoff();
           bodyEl.innerHTML = formatMarkdown(fullAnswer);
           if (fullAnswer.includes("$") && typeof renderMathNow === "function") renderMathNow(bodyEl);
+          if (copyBtnEl) copyBtnEl.style.visibility = "visible";
           if (heartBtn) {
             const k = _hashMsgKey(fullAnswer);
             heartBtn.dataset.msgKey = k;
@@ -2432,6 +2734,10 @@ window.addEventListener("error", function(e) {
               heartBtn.classList.add("liked");
               heartBtn.setAttribute("aria-pressed", "true");
             }
+          }
+          const hdrRight = aiDiv.querySelector(".ai-hdr-right");
+          if (hdrRight && !hdrRight.querySelector("[title='Regenerate']")) {
+            hdrRight.insertBefore(createRegenBtn(), heartBtn);
           }
         }
         parseAndApplyFiles(fullAnswer, true);
@@ -2441,20 +2747,35 @@ window.addEventListener("error", function(e) {
           clearSkeletonHandoff();
           bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">Stream closed with 0 tokens. Check Render deploy status or API keys.</p>`;
         }
-        localStorage.setItem("c7_history", JSON.stringify(history.slice(-40)));
+        try { localStorage.setItem("c7_history", JSON.stringify(history.slice(-40))); } catch (_) {}
         if (typeof saveActiveThread === "function") saveActiveThread();
         document.getElementById("msgCountBadge").textContent = history.length;
         if (authToken) syncAccountNow(true);
       } catch (err) {
         clearTimeout(_trailingTimer);
         clearSkeletonHandoff();
-        bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12.5px;">${err.message}</p>`;
+        if (err && err.name === "AbortError") {
+          wasAborted = true;
+          statusEl.textContent = "Stopped";
+          if (fullAnswer.trim()) {
+            bodyEl.innerHTML = formatMarkdown(fullAnswer);
+            if (copyBtnEl) copyBtnEl.style.visibility = "visible";
+            history.push({ role: "assistant", content: fullAnswer });
+            try { localStorage.setItem("c7_history", JSON.stringify(history.slice(-40))); } catch (_) {}
+            if (typeof saveActiveThread === "function") saveActiveThread();
+          } else {
+            bodyEl.innerHTML = `<p style="color:var(--muted); font-family:var(--mono); font-size:12px;">Generation stopped.</p>`;
+          }
+        } else {
+          bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12.5px;">${escSafe(err && err.message ? err.message : "Network error")}</p>`;
+        }
       } finally {
         clearTimeout(_trailingTimer);
+        _activeStreamCtrl = null;
         orbEl.classList.remove("live");
         statusEl.classList.remove("streaming");
-        sendBtn.classList.remove("is-streaming");
-        sendBtn.disabled = false;
+        if (wasAborted) statusEl.textContent = "Stopped";
+        setSendBtnStreaming(false);
       }
     }
 
@@ -2484,8 +2805,31 @@ window.addEventListener("error", function(e) {
     }
 
     function syncFiles() {
-      localStorage.setItem("c7_files", JSON.stringify(files));
+      try {
+        localStorage.setItem("c7_files", JSON.stringify(files));
+      } catch (_) {
+        c7Toast("Storage full — export workspace ZIP to avoid losing changes.", "err", "", null, 4000);
+      }
       document.getElementById("fileCountBadge").textContent = Object.keys(files).length;
+    }
+
+    function updateWsMeta() {
+      const el = document.getElementById("wsFileMeta");
+      if (!el) return;
+      const txt = activeFile ? (files[activeFile] || "") : "";
+      const lines = txt ? txt.split("\n").length : 0;
+      el.textContent = `${activeFile || "no file"} • ${lines} line${lines === 1 ? "" : "s"} • ${txt.length} chars`;
+    }
+
+    function handleEditorKey(e) {
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const s = editor.selectionStart;
+        const end = editor.selectionEnd;
+        editor.value = editor.value.substring(0, s) + "    " + editor.value.substring(end);
+        editor.selectionStart = editor.selectionEnd = s + 4;
+        saveEditorContent();
+      }
     }
 
     function renderWorkspace() {
@@ -2504,12 +2848,14 @@ window.addEventListener("error", function(e) {
         pills.appendChild(b);
       });
       editor.value = activeFile ? (files[activeFile] || "") : "";
+      updateWsMeta();
     }
 
     function saveEditorContent() {
       if (!activeFile) return;
       files[activeFile] = editor.value;
       syncFiles();
+      updateWsMeta();
     }
 
     function createNewFile() {
@@ -2609,17 +2955,44 @@ window.addEventListener("error", function(e) {
       return runBtnProgress(btn, runTask, { loadingText: "Running...", okText: "✓ Passed", errText: "! Failed" });
     }
 
-    async function downloadZip() {
-      const res = await fetch("/export-zip", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files, report: lastBuildReport })
+    async function downloadZip(btn) {
+      try {
+        const res = await fetch("/export-zip", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ files, report: lastBuildReport })
+        });
+        if (!res.ok) throw new Error("Export failed (HTTP " + res.status + ")");
+        const blob = await res.blob();
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "C7-GousuLab-Export.zip";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        c7Toast("Exported workspace ZIP.", "ok");
+      } catch (err) {
+        c7Toast("Export error: " + err.message, "err");
+      }
+    }
+
+    function exportActiveChatMd() {
+      if (!history || !history.length) return c7Toast("No messages in current chat yet.");
+      const title = (typeof _threadTitleFrom === "function" ? _threadTitleFrom(history) : "C7 Chat") || "C7 Chat";
+      const lines = [`# ${title}`, "", `_Exported from C7 on ${new Date().toLocaleString()}_`, ""];
+      history.forEach(m => {
+        lines.push(m.role === "user" ? "## You" : "## C7");
+        lines.push("");
+        lines.push(m.content || "");
+        lines.push("");
       });
-      const blob = await res.blob();
+      const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "C7-GousuLab-Export.zip";
+      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "c7-chat";
+      a.download = `${slug}.md`;
       a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      c7Toast("Exported chat as Markdown.", "ok");
     }
 
     async function openDiffModal(triggerEl) {
@@ -2646,35 +3019,40 @@ window.addEventListener("error", function(e) {
       const box = document.getElementById("diffContainer");
       const title = document.getElementById("diffSummaryTitle");
       box.innerHTML = createSkeletonHTML(["w-90", "w-72", "w-90", "w-48"]);
-      const res = await fetch("/workspace/diff", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ base_files: norm.files, current_files: files })
-      });
-      const data = await res.json();
-      title.textContent = "Diff: " + data.changed_files + " file(s) (+" + data.added + " / -" + data.removed + ")";
-      if (!data.files || !data.files.length) {
-        box.innerHTML = "<div style='color:var(--muted);font-size:12.5px;padding:10px;'>No changes since this snapshot.</div>";
-        return;
-      }
-      box.innerHTML = "";
-      data.files.forEach(f => {
-        const card = document.createElement("div");
-        card.className = "diff-file";
-        card.innerHTML = `<div class="diff-hdr"><span>${f.path} (${f.status})</span><span>+${f.added} / -${f.removed}</span></div>`;
-        const pre = document.createElement("div");
-        pre.className = "diff-pre";
-        (f.patch || "").split("\n").forEach(line => {
-          const span = document.createElement("div");
-          if (line.startsWith("+") && !line.startsWith("+++")) span.className = "d-add";
-          else if (line.startsWith("-") && !line.startsWith("---")) span.className = "d-del";
-          else if (line.startsWith("@@")) span.className = "d-hunk";
-          span.textContent = line;
-          pre.appendChild(span);
+      try {
+        const res = await fetch("/workspace/diff", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ base_files: norm.files, current_files: files })
         });
-        card.appendChild(pre);
-        box.appendChild(card);
-      });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Diff failed");
+        title.textContent = "Diff: " + data.changed_files + " file(s) (+" + data.added + " / -" + data.removed + ")";
+        if (!data.files || !data.files.length) {
+          box.innerHTML = "<div style='color:var(--muted);font-size:12.5px;padding:10px;'>No changes since this snapshot.</div>";
+          return;
+        }
+        box.innerHTML = "";
+        data.files.forEach(f => {
+          const card = document.createElement("div");
+          card.className = "diff-file";
+          card.innerHTML = `<div class="diff-hdr"><span>${escSafe(f.path)} (${escSafe(f.status)})</span><span>+${escSafe(f.added)} / -${escSafe(f.removed)}</span></div>`;
+          const pre = document.createElement("div");
+          pre.className = "diff-pre";
+          (f.patch || "").split("\n").forEach(line => {
+            const span = document.createElement("div");
+            if (line.startsWith("+") && !line.startsWith("+++")) span.className = "d-add";
+            else if (line.startsWith("-") && !line.startsWith("---")) span.className = "d-del";
+            else if (line.startsWith("@@")) span.className = "d-hunk";
+            span.textContent = line;
+            pre.appendChild(span);
+          });
+          card.appendChild(pre);
+          box.appendChild(card);
+        });
+      } catch (err) {
+        box.innerHTML = `<div style='color:var(--red);font-size:12.5px;padding:10px;'>${escSafe(err.message)}</div>`;
+      }
     }
 
     function rollbackToSelected(skipConfirm) {
@@ -2758,49 +3136,74 @@ window.addEventListener("error", function(e) {
     async function loadNodes() {
       const box = document.getElementById("nodesList");
       box.innerHTML = createSkeletonHTML(["w-72", "w-48"]);
-      const res = await fetch("/nodes");
-      const data = await res.json();
-      const entries = Object.entries(data.nodes || {});
-      if (!entries.length) {
-        box.textContent = "No hardware nodes registered yet.";
-        return;
+      try {
+        const res = await fetch("/nodes");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        const entries = Object.entries(data.nodes || {});
+        if (!entries.length) {
+          box.textContent = "No hardware nodes registered yet.";
+          return;
+        }
+        box.innerHTML = "";
+        entries.forEach(([name, info]) => {
+          const row = document.createElement("div");
+          row.style.cssText = "display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);";
+          const meta = document.createElement("div");
+          meta.innerHTML = `<strong>${escSafe(name)}</strong> <span style="color:var(--muted);font-family:var(--mono);font-size:11.5px;">(${escSafe(info.ip_url)})</span>`;
+          const rm = document.createElement("button");
+          rm.type = "button";
+          rm.className = "ws-btn";
+          rm.style.color = "var(--red)";
+          rm.textContent = "Remove";
+          rm.onclick = () => removeNode(name);
+          row.appendChild(meta);
+          row.appendChild(rm);
+          box.appendChild(row);
+        });
+      } catch (err) {
+        box.innerHTML = `<span style="color:var(--red);">Could not load nodes: ${escSafe(err.message)}</span>`;
       }
-      box.innerHTML = entries.map(([name, info]) =>
-        `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);">
-          <div><strong>${name}</strong> <span style="color:var(--muted);font-family:var(--mono);font-size:11.5px;">(${info.ip_url})</span></div>
-          <button type="button" class="ws-btn" style="color:var(--red);" onclick="removeNode('${name}')">Remove</button>
-        </div>`
-      ).join("");
     }
 
     async function registerNode() {
-      const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
-      const res = await fetch("/nodes/register", {
-        method: "POST",
-        headers: hdrs,
-        body: JSON.stringify({
-          name: document.getElementById("nodeName").value,
-          ip_url: document.getElementById("nodeUrl").value,
-          device_type: document.getElementById("nodeType").value
-        })
-      });
-      if (!res.ok) return alert("Owner sign-in required.");
-      loadNodes();
+      try {
+        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+        const res = await fetch("/nodes/register", {
+          method: "POST",
+          headers: hdrs,
+          body: JSON.stringify({
+            name: document.getElementById("nodeName").value,
+            ip_url: document.getElementById("nodeUrl").value,
+            device_type: document.getElementById("nodeType").value
+          })
+        });
+        if (!res.ok) return c7Toast("Owner sign-in required.", "err");
+        c7Toast("Hardware node registered.", "ok");
+        loadNodes();
+      } catch (err) {
+        c7Toast("Node error: " + err.message, "err");
+      }
     }
 
     async function removeNode(name) {
-      const hdrs = { "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
-      await fetch("/nodes/" + encodeURIComponent(name), { method: "DELETE", headers: hdrs });
-      loadNodes();
+      try {
+        const hdrs = { "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+        const res = await fetch("/nodes/" + encodeURIComponent(name), { method: "DELETE", headers: hdrs });
+        if (!res.ok) return c7Toast("Owner sign-in required.", "err");
+        loadNodes();
+      } catch (err) {
+        c7Toast("Remove failed: " + err.message, "err");
+      }
     }
 
     function saveMemory() {
       memoryText = document.getElementById("memoryInput").value;
       localStorage.setItem("c7_memory", memoryText);
       if (authToken) syncAccountNow(true);
-      alert("Context saved.");
+      c7Toast("Context saved.", "ok");
     }
 
     /* --- AUTH & TURSO CLOUD SYNC --- */
@@ -2883,12 +3286,15 @@ window.addEventListener("error", function(e) {
     }
 
     async function refreshSession() {
-      const res = await fetch("/auth/me", { headers: { Authorization: "Bearer " + authToken } });
-      if (!res.ok) { signOut(); return; }
-      const data = await res.json();
-      currentUser = data.user;
-      localStorage.setItem("c7_user", JSON.stringify(currentUser));
-      updateAuthUI();
+      try {
+        const res = await fetch("/auth/me", { headers: { Authorization: "Bearer " + authToken } });
+        if (res.status === 401 || res.status === 404) { signOut(); return; }
+        if (!res.ok) return;
+        const data = await res.json();
+        currentUser = data.user;
+        localStorage.setItem("c7_user", JSON.stringify(currentUser));
+        updateAuthUI();
+      } catch (_) {}
     }
 
     async function syncAccountNow(silent, btn) {
@@ -2922,22 +3328,30 @@ window.addEventListener("error", function(e) {
   
     const wsVerifyBtn = document.getElementById("wsVerifyBtn");
     if (wsVerifyBtn) {
-      wsVerifyBtn.onclick = async () => {
-        wsVerifyBtn.textContent = "⏳ Verifying...";
-        try {
-          const res = await fetch("/verify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ files: workspaceFiles || {} })
-          });
-          const data = await res.json();
-          alert(`Verification: ${data.verification_status}\nPassed: ${data.passed} | Failed: ${data.failed} | Time: ${data.execution_time}s\n${data.reason}`);
-        } catch (e) {
-          alert("Verification error: " + e.message);
-        } finally {
-          wsVerifyBtn.textContent = "✓ Verify";
+      wsVerifyBtn.onclick = () => runBtnProgress(wsVerifyBtn, async () => {
+        terminal.style.color = "#8ab4f8";
+        terminal.textContent = "$ Running Independent Verification Engine...";
+        const res = await fetch("/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ files: files || {} })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          terminal.style.color = "#f87171";
+          terminal.textContent = "Verification error: " + (data.detail || "HTTP " + res.status);
+          return false;
         }
-      };
+        const ok = data.verification_status === "PASS";
+        terminal.style.color = ok ? "#34d399" : (data.verification_status === "UNVERIFIED" ? "#fbbf24" : "#f87171");
+        terminal.textContent = [
+          `=== VERIFICATION: ${data.verification_status} (${data.execution_time}s) ===`,
+          `Passed: ${data.passed} | Failed: ${data.failed} | Skipped: ${data.skipped} | Exit: ${data.execution_exit_code}`,
+          `Reason: ${data.reason || "N/A"}`
+        ].join("\n");
+        c7Toast(`Verification: ${data.verification_status}`, ok ? "ok" : "err");
+        return ok;
+      }, { loadingText: "Verifying...", okText: "✓ Verified", errText: "! Check" });
     }
 
   </script>

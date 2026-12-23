@@ -23,6 +23,8 @@ for mod_name in ("fastapi", "fastapi.middleware", "fastapi.middleware.cors", "fa
                     def get(self, *a, **kw): return lambda fn: fn
                     def post(self, *a, **kw): return lambda fn: fn
                     def delete(self, *a, **kw): return lambda fn: fn
+                    def head(self, *a, **kw): return lambda fn: fn
+                    def api_route(self, *a, **kw): return lambda fn: fn
                 class _HTTPException(Exception):
                     def __init__(self, status_code=400, detail=""): self.status_code = status_code; self.detail = detail
                 stub.BackgroundTasks = object

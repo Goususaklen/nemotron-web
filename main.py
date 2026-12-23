@@ -559,9 +559,32 @@ def classify_and_route(
 
 
 # --- BASIC & HEALTH ROUTES ---
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 def serve_ui():
     return FileResponse("index.html")
+
+
+@app.get("/favicon.ico")
+def serve_favicon():
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<rect width="64" height="64" rx="14" fill="#141413"/>'
+        '<text x="50%" y="54%" text-anchor="middle" dominant-baseline="middle" '
+        'font-family="monospace" font-weight="700" font-size="28" fill="#ff5722">C7</text>'
+        '</svg>'
+    )
+    from fastapi.responses import Response
+    return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=604800"})
+
+
+@app.get("/manifest.json")
+def serve_manifest():
+    return FileResponse("manifest.json", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def serve_sw():
+    return FileResponse("sw.js", media_type="application/javascript")
 
 
 @app.get("/health")
@@ -579,23 +602,8 @@ def health():
 
 
 # --- GMAIL OTP AUTH ROUTES ---
-def send_gmail_otp(to_email: str, otp_code: str):
-    webhook_url = os.environ.get("GMAIL_WEBHOOK_URL", "").strip()
-    if not webhook_url:
-        raise HTTPException(status_code=500, detail="GMAIL_WEBHOOK_URL is not set in Render Environment.")
-
-    payload = json.dumps(
-        {
-            "to": to_email,
-            "subject": f"{otp_code} is your C7 verification code",
-            "body": (
-                f"Your C7 sign-in verification code is: {otp_code}\n\n"
-                f"This code expires in 5 minutes. Never share it with anyone.\n"
-                f"— Built by Gousu-Lab"
-            ),
-        }
-    ).encode("utf-8")
-
+def _send_gmail_otp_sync(webhook_url: str, payload_dict: dict):
+    payload = json.dumps(payload_dict).encode("utf-8")
     req = urllib.request.Request(
         webhook_url,
         data=payload,
@@ -607,8 +615,37 @@ def send_gmail_otp(to_email: str, otp_code: str):
             raise RuntimeError(f"Gmail relay HTTP {resp.status}")
 
 
+async def send_gmail_otp(to_email: str, otp_code: str):
+    webhook_url = os.environ.get("GMAIL_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        raise HTTPException(status_code=500, detail="GMAIL_WEBHOOK_URL is not set in Render Environment.")
+
+    payload_dict = {
+        "to": to_email,
+        "subject": f"{otp_code} is your C7 verification code",
+        "body": (
+            f"Your C7 sign-in verification code is: {otp_code}\n\n"
+            f"This code expires in 5 minutes. Never share it with anyone.\n"
+            f"— Built by Gousu-Lab"
+        ),
+    }
+
+    client = get_shared_http_client()
+    if client is not None:
+        resp = await client.post(
+            webhook_url,
+            json=payload_dict,
+            headers={"Content-Type": "application/json"},
+            timeout=make_provider_timeout(15.0, connect_timeout=4.0),
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Gmail relay HTTP {resp.status_code}")
+        return
+    await asyncio.to_thread(_send_gmail_otp_sync, webhook_url, payload_dict)
+
+
 @app.post("/auth/send-otp")
-def auth_send_otp(req: SendOtpRequest, request: Request):
+async def auth_send_otp(req: SendOtpRequest, request: Request):
     _evict_expired_otps()
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "ip").split(",")[0].strip()
     enforce_rate_limit("otp_ip:" + client_ip, 8, 300)
@@ -625,7 +662,7 @@ def auth_send_otp(req: SendOtpRequest, request: Request):
     OTP_STORE[e_hash] = {"digest": otp_digest, "expires": time.time() + 300, "attempts": 0}
 
     try:
-        send_gmail_otp(email, otp_code)
+        await send_gmail_otp(email, otp_code)
     except HTTPException:
         raise
     except Exception as e:
@@ -905,24 +942,34 @@ async def send_node_cmd(
     require_owner(x_app_pin, authorization, client_ip)
     url = req.target_url.rstrip("/") + "/" + req.endpoint.lstrip("/")
     try:
-        body = json.dumps(req.payload).encode("utf-8")
-        r = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(r, timeout=6) as resp:
-            return {"ok": True, "response": resp.read().decode("utf-8", errors="ignore")[:500]}
+        client = get_shared_http_client()
+        if client is not None:
+            resp = await client.post(
+                url,
+                json=req.payload,
+                headers={"Content-Type": "application/json"},
+                timeout=make_provider_timeout(6.0, connect_timeout=3.0),
+            )
+            return {"ok": resp.status_code < 400, "response": resp.text[:500]}
+
+        def _sync_send():
+            body = json.dumps(req.payload).encode("utf-8")
+            r = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(r, timeout=6) as resp:
+                return resp.read().decode("utf-8", errors="ignore")[:500]
+
+        out = await asyncio.to_thread(_sync_send)
+        return {"ok": True, "response": out}
     except Exception as e:
         return {"ok": False, "response": f"Relay error: {e}"}
 
 
-@app.post("/clone-repo")
-async def clone_repo(req: CloneRequest):
-    url = req.repo_url.strip()
-    if not re.match(r"^https://github\.com/[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+(\.git)?/?$", url):
-        raise HTTPException(status_code=400, detail="Only valid public https://github.com/owner/repo URLs are supported.")
+def _clone_repo_sync(url: str) -> Dict[str, str]:
     with tempfile.TemporaryDirectory() as tmpdir:
         proc = subprocess.run(["git", "clone", "--depth", "1", "--", url, tmpdir], capture_output=True, text=True, timeout=20)
         if proc.returncode != 0:
             raise HTTPException(status_code=400, detail=proc.stderr.strip() or "Clone failed.")
-        imported = {}
+        imported: Dict[str, str] = {}
         for root, dirs, filenames in os.walk(tmpdir):
             dirs[:] = [d for d in dirs if d != ".git"]
             for fn in filenames:
@@ -939,7 +986,15 @@ async def clone_repo(req: CloneRequest):
                     continue
         if not imported:
             raise HTTPException(status_code=400, detail="No readable text files found in repository.")
-        return {"files": imported}
+        return imported
+
+
+@app.post("/clone-repo")
+async def clone_repo(req: CloneRequest):
+    url = req.repo_url.strip()
+    if not re.match(r"^https://github\.com/[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+(\.git)?/?$", url):
+        raise HTTPException(status_code=400, detail="Only valid public https://github.com/owner/repo URLs are supported.")
+    return {"files": await asyncio.to_thread(_clone_repo_sync, url)}
 
 
 @app.post("/reverse-inspect")
@@ -1318,7 +1373,10 @@ async def chat(
                     if partial:
                         edits = [(partial.group(1), partial.group(2))]
                 if not edits or not req.auto_heal or mode != "builder":
+                    _c7_files_emitted += len(edits)
                     break
+
+                _c7_files_emitted += len(edits)
 
                 entrypoint_py = None
                 any_py = None
@@ -1419,11 +1477,13 @@ async def chat(
         except Exception as fatal_gen_err:
             yield json.dumps({"type": "error", "text": f"Stream Error ({type(fatal_gen_err).__name__}): {fatal_gen_err}"}) + "\n"
 
-        if getattr(req, "mode", "") == "builder" and _c7_files_emitted == 0:
-            yield json.dumps({
-                "type": "stream_incomplete",
-                "message": "C7 paused after planning before writing the files.",
-            }) + "\n"
+        if mode == "builder" and _c7_files_emitted == 0 and not has_image:
+            _ans_low = locals().get("round_answer", "").lower()
+            if "<<<write_file:" in _ans_low or re.search(r"\b(plan|building|i['’]ll create|let me build|files?:)\b", _ans_low):
+                yield json.dumps({
+                    "type": "stream_incomplete",
+                    "message": "C7 paused after planning before writing the files.",
+                }) + "\n"
 
     return StreamingResponse(
         generate(),
