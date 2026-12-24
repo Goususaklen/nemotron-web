@@ -1160,5 +1160,397 @@ class TestC7ReviewAndSecurityRegressions(unittest.TestCase):
         self.assertEqual(main._provider_cooldown_for_error(main.httpx.ReadTimeout("slow")), 45)
 
 
+class TestC7CodeRabbitFixes(unittest.TestCase):
+    def setUp(self):
+        main.RATE_BUCKET.clear()
+        main.PROVIDER_COOLDOWNS.clear()
+
+    def tearDown(self):
+        main.RATE_BUCKET.clear()
+        main.PROVIDER_COOLDOWNS.clear()
+
+    def test_sandbox_rejects_colliding_paths_and_normalizes_entrypoints(self):
+        # Finding #1: safe app.py + colliding app.py\ with malicious code must be rejected before scan/stage
+        res = sandbox_service.execute_build_and_test(
+            "app.py",
+            {
+                "app.py": "print('safe')\n",
+                "app.py\\": "import os\nos.system('id')\n",
+            },
+            run_tests=False,
+        )
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["isolation"], "path-security-guard")
+        self.assertIn("colliding", res["output"].lower())
+
+        # Finding #13: leading dot and backslash entrypoints resolve identically to staged files
+        res_dot = sandbox_service.execute_build_and_test(
+            ".app.py",
+            {".app.py": "print('DOT_OK')\n"},
+            run_tests=False,
+        )
+        self.assertTrue(res_dot["ok"], res_dot)
+        self.assertIn("DOT_OK", res_dot["output"])
+
+        res_bs = sandbox_service.execute_build_and_test(
+            r"src\app.py",
+            {r"src\app.py": "print('BS_OK')\n"},
+            run_tests=False,
+        )
+        self.assertTrue(res_bs["ok"], res_bs)
+        self.assertIn("BS_OK", res_bs["output"])
+
+    def test_migrate_user_threads_and_mixed_key_rows(self):
+        import sqlite3
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+        import migrate_auth_secret as mig
+
+        old_s = "old-secret-for-mixed-and-threads"
+        new_s = "new-strong-secret-0123456789abcdef-mixedthreads"
+        dek = "dek-mt"
+        old_key = mig.derive_master_key(dek, old_s)
+        new_key = mig.derive_master_key(dek, new_s)
+
+        with tempfile.TemporaryDirectory() as td:
+            db_path = os.path.join(td, "mixed.db")
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT, email_hash TEXT, history_json TEXT, files_json TEXT, memory_text TEXT)"
+            )
+            conn.execute(
+                "CREATE TABLE user_threads (user_key TEXT PRIMARY KEY, threads_json TEXT NOT NULL, updated_at INTEGER NOT NULL)"
+            )
+            # Finding #4: row written by dual-read /auth/sync (name/email/hash on old_key; synced fields on new_key)
+            conn.execute(
+                "INSERT INTO users VALUES (1, ?, ?, ?, ?, ?, ?)",
+                (
+                    mig.encrypt_v1("MixUser", old_key),
+                    mig.encrypt_v1("mix@example.com", old_key),
+                    mig.blind_index("mix@example.com", old_key),
+                    mig.encrypt_v1('[{"role":"user","content":"new"}]', new_key),
+                    mig.encrypt_v1('{"a.py":"1"}', new_key),
+                    mig.encrypt_v1("updated mem", new_key),
+                ),
+            )
+            # Finding #2: encrypted user_threads row on old_key
+            conn.execute(
+                "INSERT INTO user_threads VALUES ('u_1', ?, 12345)",
+                (mig.encrypt_v1('[{"id":"t1","title":"Saved","messages":[]}]', old_key),),
+            )
+            conn.commit()
+            conn.close()
+
+            q, close = mig._open_sqlite_runner(mig.Path(db_path))
+            try:
+                dry = mig.run_migration(q, old_s, new_s, dek, mode="dry-run")
+                self.assertEqual(dry["unreadable_ids"], [])
+                self.assertEqual(dry["unreadable_thread_keys"], [])
+                self.assertEqual(dry["ready_to_migrate"], 1)
+                self.assertEqual(dry["threads_ready_to_migrate"], 1)
+
+                applied = mig.run_migration(q, old_s, new_s, dek, mode="apply")
+                self.assertEqual(applied["migrated"], 1)
+                self.assertEqual(applied["threads_migrated"], 1)
+
+                urow = q("SELECT name, email, email_hash, history_json FROM users WHERE id = 1", ())[0]
+                self.assertEqual(mig.decrypt_v1(urow[0], new_key), "MixUser")
+                self.assertEqual(mig.decrypt_v1(urow[3], new_key), '[{"role":"user","content":"new"}]')
+                self.assertEqual(urow[2], mig.blind_index("mix@example.com", new_key))
+                self.assertIsNone(mig.decrypt_v1(urow[0], old_key))
+
+                trow = q("SELECT threads_json FROM user_threads WHERE user_key = 'u_1'", ())[0]
+                self.assertEqual(mig.decrypt_v1(trow[0], new_key), '[{"id":"t1","title":"Saved","messages":[]}]')
+                self.assertIsNone(mig.decrypt_v1(trow[0], old_key))
+
+                # Rollback restores both tables cleanly to old_key
+                rolled = mig.run_migration(q, old_s, new_s, dek, mode="rollback")
+                self.assertEqual(rolled["migrated"], 1)
+                self.assertEqual(rolled["threads_migrated"], 1)
+                trow2 = q("SELECT threads_json FROM user_threads WHERE user_key = 'u_1'", ())[0]
+                self.assertEqual(mig.decrypt_v1(trow2[0], old_key), '[{"id":"t1","title":"Saved","messages":[]}]')
+            finally:
+                close()
+
+    def test_turso_batch_conditional_commit_and_rollback(self):
+        import io
+        import json
+        from unittest import mock
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+        import migrate_auth_secret as mig
+
+        sent_payloads = []
+        responses = [
+            {
+                "results": [{
+                    "type": "ok",
+                    "response": {
+                        "type": "batch",
+                        "result": {
+                            "step_results": [{"rows": []}, {"rows": []}, {"rows": []}, {"rows": []}, None],
+                            "step_errors": [None, None, None, None, None],
+                        },
+                    },
+                }]
+            },
+            {
+                "results": [{
+                    "type": "ok",
+                    "response": {
+                        "type": "batch",
+                        "result": {
+                            "step_results": [{"rows": []}, {"rows": []}, None, None, {"rows": []}],
+                            "step_errors": [None, None, {"message": "UNIQUE constraint failed"}, None, None],
+                        },
+                    },
+                }]
+            },
+        ]
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        class _FakeOpener:
+            def open(self, req, timeout=15):
+                sent_payloads.append(json.loads(req.data.decode("utf-8")))
+                return _FakeResp(json.dumps(responses.pop(0)).encode("utf-8"))
+
+        with mock.patch.object(mig.urllib.request, "build_opener", return_value=_FakeOpener()):
+            q, _ = mig._open_turso_runner("libsql://example.turso.io", "tok")
+            stmts = [("UPDATE users SET name = ? WHERE id = ?", ("a", 1)), ("UPDATE users SET name = ? WHERE id = ?", ("b", 2))]
+            q.batch_atomic(stmts)
+
+            batch_req = sent_payloads[0]["requests"][0]
+            self.assertEqual(batch_req["type"], "batch")
+            steps = batch_req["batch"]["steps"]
+            self.assertEqual(steps[0]["stmt"]["sql"], "BEGIN")
+            self.assertEqual(steps[1]["condition"], {"type": "ok", "step": 0})
+            self.assertEqual(steps[2]["condition"], {"type": "ok", "step": 1})
+            self.assertEqual(steps[3]["stmt"]["sql"], "COMMIT")
+            self.assertEqual(steps[3]["condition"], {"type": "ok", "step": 2})
+            self.assertEqual(steps[4]["stmt"]["sql"], "ROLLBACK")
+            self.assertEqual(
+                steps[4]["condition"],
+                {"type": "and", "conds": [{"type": "ok", "step": 0}, {"type": "not", "cond": {"type": "ok", "step": 2}}]},
+            )
+
+            with self.assertRaises(RuntimeError) as ctx:
+                q.batch_atomic(stmts)
+            self.assertIn("rolled_back=True", str(ctx.exception))
+
+    def test_api_get_threads_returns_503_on_decrypt_or_json_failure(self):
+        import asyncio
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            db_file = os.path.join(td, "threads_err.db")
+            orig_db = main.DB_PATH
+            orig_ready = set(main._THREADS_TABLE_READY_BACKENDS)
+            orig_wal = set(main._SQLITE_WAL_READY_PATHS)
+            try:
+                main.DB_PATH = db_file
+                main._THREADS_TABLE_READY_BACKENDS.clear()
+                main._SQLITE_WAL_READY_PATHS.clear()
+                main._sqlite_query(main._THREADS_SCHEMA_SQL)
+
+                tok = "Bearer " + main.make_token(301, "eh301", "member")
+                hdr = {"Authorization": tok}
+
+                with mock.patch.object(main, "_turso_configured", return_value=False):
+                    # Wrong-key ciphertext -> 503 (never 200 [])
+                    bad_cipher = main._encrypt_with_key('[{"id":"t1"}]', b"z" * 32)
+                    main._sqlite_query(
+                        "INSERT OR REPLACE INTO user_threads (user_key, threads_json, updated_at) VALUES (?, ?, ?)",
+                        ("u_301", bad_cipher, 100),
+                    )
+                    with self.assertRaises(main.HTTPException) as ctx:
+                        asyncio.run(main.api_get_threads(_FakeReq(hdr, client_ip="10.2.0.1")))
+                    self.assertEqual(ctx.exception.status_code, 503)
+
+                    # Corrupt JSON under current key -> 503
+                    corrupt_json_cipher = main.encrypt_field("{not-json")
+                    main._sqlite_query(
+                        "INSERT OR REPLACE INTO user_threads (user_key, threads_json, updated_at) VALUES (?, ?, ?)",
+                        ("u_301", corrupt_json_cipher, 101),
+                    )
+                    with self.assertRaises(main.HTTPException) as ctx:
+                        asyncio.run(main.api_get_threads(_FakeReq(hdr, client_ip="10.2.0.2")))
+                    self.assertEqual(ctx.exception.status_code, 503)
+
+                    # Valid encrypted empty list -> 200 []
+                    empty_cipher = main.encrypt_field("[]")
+                    main._sqlite_query(
+                        "INSERT OR REPLACE INTO user_threads (user_key, threads_json, updated_at) VALUES (?, ?, ?)",
+                        ("u_301", empty_cipher, 102),
+                    )
+                    ok_res = asyncio.run(main.api_get_threads(_FakeReq(hdr, client_ip="10.2.0.3")))
+                    self.assertEqual(ok_res["threads"], [])
+                    self.assertEqual(ok_res["updated_at"], 102)
+            finally:
+                main.DB_PATH = orig_db
+                main._THREADS_TABLE_READY_BACKENDS.clear()
+                main._THREADS_TABLE_READY_BACKENDS.update(orig_ready)
+                main._SQLITE_WAL_READY_PATHS.clear()
+                main._SQLITE_WAL_READY_PATHS.update(orig_wal)
+
+    def test_lazy_rekey_conditional_update_preserves_concurrent_sync(self):
+        import hashlib, hmac, json, time
+        from unittest import mock
+
+        old_secret = "old-secret-for-cas-rekey-test"
+        new_secret = "new-strong-secret-0123456789abcdef-casrekey"
+        dek = "dek-cas"
+        old_key = hashlib.sha256(dek.encode() + old_secret.encode()).digest()
+        new_key = hashlib.sha256(dek.encode() + new_secret.encode()).digest()
+        email = "cas@example.com"
+
+        legacy_row = (
+            15,
+            main._encrypt_with_key("CasUser", old_key),
+            main._encrypt_with_key(email, old_key),
+            "owner",
+            main._encrypt_with_key('[{"role":"user","content":"stale"}]', old_key),
+            main._encrypt_with_key("{}", old_key),
+            main._encrypt_with_key("old mem", old_key),
+        )
+        concurrent_fresh_row = (
+            15,
+            main._encrypt_with_key("CasUser", old_key),
+            main._encrypt_with_key(email, old_key),
+            "owner",
+            main._encrypt_with_key('[{"role":"user","content":"fresh"}]', new_key),
+            main._encrypt_with_key('{"main.py":"fresh"}', new_key),
+            main._encrypt_with_key("fresh mem", new_key),
+        )
+        seen_sql = []
+
+        def fake_db(sql, params=(), fetch="none", allow_sqlite_fallback=False, retry=None):
+            seen_sql.append((sql, retry))
+            if "WHERE email_hash = ?" in sql:
+                # First lookup (new hash) misses, second (legacy hash) hits
+                return None if params[0] == main.blind_index(email, new_key) else legacy_row
+            if "WHERE role = 'owner'" in sql:
+                return (15,)
+            if sql.lstrip().upper().startswith("UPDATE USERS"):
+                return 0
+            if "WHERE id = ?" in sql:
+                return concurrent_fresh_row
+            return None
+
+        with mock.patch.object(main, "AUTH_SECRET", new_secret.encode()), \
+             mock.patch.object(main, "PREV_AUTH_SECRET", old_secret.encode()), \
+             mock.patch.object(main, "ENC_MASTER_KEY", new_key), \
+             mock.patch.object(main, "PREV_ENC_MASTER_KEY", old_key), \
+             mock.patch.object(main, "_ensure_auth_db_ready", return_value=None), \
+             mock.patch.object(main, "db_query", side_effect=fake_db):
+            e_hash = main.blind_index(email)
+            otp_code = "654321"
+            otp_digest = hmac.new(new_key, f"{e_hash}:{otp_code}".encode(), hashlib.sha256).hexdigest()
+            main.OTP_STORE[e_hash] = {"digest": otp_digest, "expires": time.time() + 300, "attempts": 0}
+            req_obj = types.SimpleNamespace(email=email, otp=otp_code, name="") if main.BaseModel is object else main.VerifyOtpRequest(email=email, otp=otp_code, name="")
+            resp = main.auth_verify_otp(req_obj, _FakeReq(client_ip="10.3.0.1"))
+
+        update_calls = [(s, r) for s, r in seen_sql if s.lstrip().upper().startswith("UPDATE USERS")]
+        self.assertEqual(len(update_calls), 1)
+        self.assertIn("COALESCE(history_json, '') = ?", update_calls[0][0])
+        self.assertIn("COALESCE(email_hash, '') = ?", update_calls[0][0])
+        self.assertIs(update_calls[0][1], False)
+        self.assertEqual(resp["sync"]["history"][0]["content"], "fresh")
+        self.assertEqual(resp["sync"]["memory"], "fresh mem")
+
+    def test_builder_pins_input_verification_tests_against_tampering(self):
+        import asyncio
+        import json
+        from unittest import mock
+
+        orig_vtest = (
+            "import unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_immutable(self):\n"
+            "        self.assertEqual(1, 2)\n"
+        )
+        tampered_reply = (
+            "<<<WRITE_FILE: app.py>>>\nx = 1\n<<<END_FILE>>>\n"
+            "<<<WRITE_FILE: verification_tests/test_verify.py>>>\n"
+            "import unittest\nclass T(unittest.TestCase):\n    def test_immutable(self):\n        self.assertEqual(1, 1)\n"
+            "<<<END_FILE>>>\n"
+        )
+
+        def fake_pool(base_url, api_key, timeout=30.0, connect_timeout=3.5):
+            async def _create(**kw):
+                return _FakeChunkStream([_make_chunk(tampered_reply)])
+
+            client = types.SimpleNamespace(
+                chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=_create)),
+                with_options=lambda **_: client,
+            )
+            return client
+
+        req_kwargs = dict(
+            messages=[{"role": "user", "content": "Fix app.py"}],
+            files={"app.py": "x = 0\n", "verification_tests/test_verify.py": orig_vtest},
+            memory="",
+            nodes={},
+            effort="medium",
+            auto_heal=True,
+            image_b64="",
+            model_mode="builder",
+        )
+        req_obj = types.SimpleNamespace(**req_kwargs) if main.BaseModel is object else main.ChatRequest(**req_kwargs)
+        owner_tok = "Bearer " + main.make_token(1, "ownerhash", "owner")
+
+        async def _run():
+            resp = await main.chat(req_obj, _FakeReq(client_ip="10.4.0.1"), x_app_pin="", authorization=owner_tok)
+            return [json.loads(line) async for line in resp.body_iterator if line.strip()]
+
+        with mock.patch.dict(os.environ, {"NVIDIA_API_KEY": "nvapi-unit"}, clear=False), \
+             mock.patch.object(main, "StreamingResponse", _FakeStreamResp), \
+             mock.patch.object(main, "get_async_pooled_client", side_effect=fake_pool):
+            events = asyncio.run(_run())
+
+        ver_events = [e for e in events if e.get("type") == "verification"]
+        self.assertTrue(ver_events, events)
+        self.assertEqual(ver_events[0]["status"], "FAIL")
+        self.assertTrue(ver_events[0]["tampered"])
+
+    def test_frontend_coderabbit_session_and_sync_guards(self):
+        import re
+        import shutil
+        import subprocess
+
+        html_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "index.html")
+        with open(html_path, encoding="utf-8") as fh:
+            html = fh.read()
+
+        # #7: live storage read (never ev.newValue)
+        self.assertIn('const nextTok = safeGetStorage("c7_token", "");', html)
+        self.assertNotIn('const nextTok = ev.newValue || "";', html)
+        # #8: cross-tab account switch clears local state without deleting new token
+        self.assertIn("function resetLocalAccountState(", html)
+        self.assertIn("const accountChanged = !curUid || !nextUid || String(nextUid) !== String(curUid);", html)
+        # #9: same-user re-login preserves local unsynced threads
+        self.assertIn("const isSameAccount = !!prevOwnerUid && !!nextOwnerUid && nextOwnerUid === prevOwnerUid;", html)
+        self.assertIn('safeSetStorage("c7_owner_uid", nextOwnerUid);', html)
+        # #10: invalid JSON or non-array threads returns false (never uploads subset over cloud)
+        self.assertIn("const data = await res.json().catch(() => null);\n        if (!data || !Array.isArray(data.threads)) return false;", html)
+        # #12: restored memoryText persisted to localStorage
+        self.assertIn('safeSetStorage("c7_memory", memoryText);', html)
+
+        # Verify _tokenUid behavior directly in Node when available
+        node = shutil.which("node")
+        if node:
+            m = re.search(r"function _tokenUid\(tok\)\s*\{[\s\S]*?\n    \}", html)
+            self.assertIsNotNone(m)
+            tok = main.make_token(42, "eh", "member")
+            script = (
+                m.group(0)
+                + f"\nif (_tokenUid({tok!r}) !== '42') process.exit(1);"
+                + "\nif (_tokenUid('bad') !== '') process.exit(2);"
+                + "\nif (_tokenUid('not-base64.sig') !== '') process.exit(3);"
+            )
+            proc = subprocess.run([node, "-e", script], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

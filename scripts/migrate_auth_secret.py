@@ -166,17 +166,70 @@ def _open_turso_runner(url: str, token: str) -> Tuple[Callable, Callable]:
         return [[cell.get("value") for cell in row] for row in rows]
 
     def batch_atomic(statements: List[Tuple[str, tuple]]) -> None:
-        pipeline = [_stmt("BEGIN")]
-        pipeline.extend(_stmt(sql, params) for sql, params in statements)
-        pipeline.append(_stmt("COMMIT"))
-        results = _post_pipeline(pipeline)
-        for idx, res in enumerate(results):
-            if not isinstance(res, dict) or res.get("type") == "error":
-                err_obj = (res.get("error") if isinstance(res, dict) else None) or {}
-                raise RuntimeError(f"Turso batch statement {idx} failed: {err_obj.get('message', 'error')}")
+        if not statements:
+            return
+        steps: List[Dict[str, Any]] = [
+            {"condition": None, "stmt": {"sql": "BEGIN"}},
+        ]
+        for idx, (sql, params) in enumerate(statements, start=1):
+            stmt: Dict[str, Any] = {"sql": sql}
+            if params:
+                stmt["args"] = [_turso_val(p) for p in params]
+            steps.append({"condition": {"type": "ok", "step": idx - 1}, "stmt": stmt})
+        last_update_step = len(statements)
+        commit_idx = last_update_step + 1
+        rollback_idx = last_update_step + 2
+        steps.append({"condition": {"type": "ok", "step": last_update_step}, "stmt": {"sql": "COMMIT"}})
+        steps.append({
+            "condition": {
+                "type": "and",
+                "conds": [
+                    {"type": "ok", "step": 0},
+                    {"type": "not", "cond": {"type": "ok", "step": last_update_step}},
+                ],
+            },
+            "stmt": {"sql": "ROLLBACK"},
+        })
+        results = _post_pipeline([{"type": "batch", "batch": {"steps": steps}}])
+        first = results[0] if isinstance(results[0], dict) else {}
+        if first.get("type") == "error":
+            err_obj = first.get("error") or {}
+            raise RuntimeError(f"Turso batch failed: {err_obj.get('message', 'error')}")
+        batch_res = (first.get("response") or {}).get("result") or {}
+        step_results = batch_res.get("step_results") or []
+        step_errors = batch_res.get("step_errors") or []
+        for idx, err in enumerate(step_errors):
+            if err is not None:
+                msg = err.get("message", "error") if isinstance(err, dict) else "error"
+                rolled_back = rollback_idx < len(step_results) and step_results[rollback_idx] is not None
+                raise RuntimeError(
+                    f"Turso batch statement {idx} failed (rolled_back={rolled_back}): {msg}"
+                )
+        if commit_idx >= len(step_results) or step_results[commit_idx] is None:
+            raise RuntimeError("Turso batch did not commit.")
 
     query.batch_atomic = batch_atomic  # type: ignore[attr-defined]
     return query, lambda: None
+
+
+def _decrypt_field_any(val: str, src_key: bytes, dst_key: bytes) -> Tuple[Optional[str], str]:
+    """Decrypts a single field with src_key or dst_key, supporting dual-read mixed rows."""
+    if not val:
+        return "", "empty"
+    if not val.startswith("enc:v1:"):
+        return val, "plain"
+    p_src = decrypt_v1(val, src_key)
+    if p_src is not None:
+        return p_src, "src"
+    p_dst = decrypt_v1(val, dst_key)
+    if p_dst is not None:
+        return p_dst, "dst"
+    return None, "unreadable"
+
+
+def _has_user_threads_table(query: Callable[[str, tuple], List[list]]) -> bool:
+    rows = query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'user_threads'", ())
+    return bool(rows)
 
 
 def run_migration(
@@ -207,8 +260,15 @@ def run_migration(
         "already_on_target": 0,
         "migrated": 0,
         "unreadable_ids": [],
+        "threads_table_present": False,
+        "total_threads": 0,
+        "threads_ready_to_migrate": 0,
+        "threads_already_on_target": 0,
+        "threads_migrated": 0,
+        "unreadable_thread_keys": [],
     }
     updates: List[tuple] = []
+    thread_updates: List[Tuple[str, str]] = []
 
     for row in rows:
         if len(row) != 7:
@@ -216,51 +276,92 @@ def run_migration(
         uid, name_c, email_c, e_hash, hist_c, files_c, mem_c = row
         fields = [name_c or "", email_c or "", hist_c or "", files_c or "", mem_c or ""]
 
-        src_plain = [decrypt_v1(val, src_key) for val in fields]
-        if all(p is not None for p in src_plain):
-            assert src_plain[1] is not None
-            summary["ready_to_migrate"] += 1
-            new_hash = blind_index(src_plain[1], dst_key) if src_plain[1] else (e_hash or "")
-            new_vals = [encrypt_v1(p or "", dst_key) for p in src_plain]
-            updates.append((*new_vals[:2], new_hash, *new_vals[2:], int(uid)))
+        decoded_pairs = [_decrypt_field_any(val, src_key, dst_key) for val in fields]
+        if any(plain is None for plain, _ in decoded_pairs):
+            summary["unreadable_ids"].append(int(uid))
             continue
 
-        dst_plain = [decrypt_v1(val, dst_key) for val in fields]
-        if all(p is not None for p in dst_plain):
-            expected_hash = blind_index(dst_plain[1], dst_key) if dst_plain[1] else (e_hash or "")
-            if (e_hash or "") != expected_hash:
+        plains = [plain or "" for plain, _ in decoded_pairs]
+        origins = [origin for _, origin in decoded_pairs]
+        has_src_or_plain = any(o in ("src", "plain") for o in origins)
+        dst_hash = blind_index(plains[1], dst_key) if plains[1] else (e_hash or "")
+        src_hash = blind_index(plains[1], src_key) if plains[1] else (e_hash or "")
+
+        if not has_src_or_plain:
+            if (e_hash or "") != dst_hash:
                 summary["unreadable_ids"].append(int(uid))
                 continue
             summary["already_on_target"] += 1
             continue
 
-        summary["unreadable_ids"].append(int(uid))
+        # Mixed-key dual-read rows must still have a blind index matching either src_key or dst_key (when email present)
+        if any(o == "dst" for o in origins) and plains[1] and (e_hash or "") not in (src_hash, dst_hash):
+            summary["unreadable_ids"].append(int(uid))
+            continue
 
-    if summary["unreadable_ids"]:
+        summary["ready_to_migrate"] += 1
+        new_vals = [encrypt_v1(p, dst_key) for p in plains]
+        updates.append((*new_vals[:2], dst_hash, *new_vals[2:], int(uid)))
+
+    if _has_user_threads_table(query):
+        summary["threads_table_present"] = True
+        thread_rows = query("SELECT user_key, threads_json FROM user_threads ORDER BY user_key ASC", ())
+        summary["total_threads"] = len(thread_rows)
+        for trow in thread_rows:
+            if len(trow) != 2:
+                raise RuntimeError(f"Unexpected column count ({len(trow)}) while reading user_threads table.")
+            ukey, threads_raw = trow
+            plain_t, origin_t = _decrypt_field_any(threads_raw or "", src_key, dst_key)
+            if plain_t is None:
+                summary["unreadable_thread_keys"].append(str(ukey))
+                continue
+            if origin_t == "dst":
+                summary["threads_already_on_target"] += 1
+                continue
+            if origin_t == "empty":
+                summary["threads_already_on_target"] += 1
+                continue
+            summary["threads_ready_to_migrate"] += 1
+            thread_updates.append((encrypt_v1(plain_t, dst_key), str(ukey)))
+
+    if summary["unreadable_ids"] or summary["unreadable_thread_keys"]:
         if mode != "dry-run":
             raise RuntimeError(
-                f"Aborting {mode}: unreadable record ID(s) detected: {summary['unreadable_ids']}"
+                f"Aborting {mode}: unreadable users={summary['unreadable_ids']}, "
+                f"threads={summary['unreadable_thread_keys']}"
             )
         return summary
 
-    if mode in ("apply", "rollback") and updates:
-        update_sql = "UPDATE users SET name = ?, email = ?, email_hash = ?, history_json = ?, files_json = ?, memory_text = ? WHERE id = ?"
+    def _verify_writes() -> None:
+        for upd in updates:
+            chk = query(
+                "SELECT name, email, email_hash, history_json, files_json, memory_text FROM users WHERE id = ?",
+                (upd[-1],),
+            )
+            if not chk:
+                raise RuntimeError(f"Post-write check failed for user id={upd[-1]}")
+            if (chk[0][2] or "") != (upd[2] or ""):
+                raise RuntimeError(f"Post-write email_hash mismatch for user id={upd[-1]}")
+            for raw_val in (chk[0][0], chk[0][1], chk[0][3], chk[0][4], chk[0][5]):
+                if decrypt_v1(raw_val or "", dst_key) is None:
+                    raise RuntimeError(f"Post-write decryption failed for user id={upd[-1]}")
+            summary["migrated"] += 1
+        for _enc_threads, ukey in thread_updates:
+            chk_t = query("SELECT threads_json FROM user_threads WHERE user_key = ?", (ukey,))
+            if not chk_t or decrypt_v1(chk_t[0][0] or "", dst_key) is None:
+                raise RuntimeError(f"Post-write thread decryption failed for user_key={ukey}")
+            summary["threads_migrated"] += 1
+
+    if mode in ("apply", "rollback") and (updates or thread_updates):
+        user_sql = "UPDATE users SET name = ?, email = ?, email_hash = ?, history_json = ?, files_json = ?, memory_text = ? WHERE id = ?"
+        thread_sql = "UPDATE user_threads SET threads_json = ? WHERE user_key = ?"
+        all_stmts: List[Tuple[str, tuple]] = [(user_sql, upd) for upd in updates] + [
+            (thread_sql, tupd) for tupd in thread_updates
+        ]
         batch_atomic = getattr(query, "batch_atomic", None)
         if callable(batch_atomic):
-            batch_atomic([(update_sql, upd) for upd in updates])
-            for upd in updates:
-                chk = query(
-                    "SELECT name, email, email_hash, history_json, files_json, memory_text FROM users WHERE id = ?",
-                    (upd[-1],),
-                )
-                if not chk:
-                    raise RuntimeError(f"Post-write check failed for user id={upd[-1]}")
-                if (chk[0][2] or "") != (upd[2] or ""):
-                    raise RuntimeError(f"Post-write email_hash mismatch for user id={upd[-1]}")
-                for raw_val in (chk[0][0], chk[0][1], chk[0][3], chk[0][4], chk[0][5]):
-                    if decrypt_v1(raw_val or "", dst_key) is None:
-                        raise RuntimeError(f"Post-write decryption failed for user id={upd[-1]}")
-                summary["migrated"] += 1
+            batch_atomic(all_stmts)
+            _verify_writes()
         else:
             tx_begin = getattr(query, "begin", None)
             tx_commit = getattr(query, "commit", None)
@@ -269,21 +370,9 @@ def run_migration(
             if use_tx:
                 tx_begin()
             try:
-                for upd in updates:
-                    query(update_sql, upd)
-                    # Post-write integrity check (read back without printing plaintext)
-                    chk = query(
-                        "SELECT name, email, email_hash, history_json, files_json, memory_text FROM users WHERE id = ?",
-                        (upd[-1],),
-                    )
-                    if not chk:
-                        raise RuntimeError(f"Post-write check failed for user id={upd[-1]}")
-                    if (chk[0][2] or "") != (upd[2] or ""):
-                        raise RuntimeError(f"Post-write email_hash mismatch for user id={upd[-1]}")
-                    for raw_val in (chk[0][0], chk[0][1], chk[0][3], chk[0][4], chk[0][5]):
-                        if decrypt_v1(raw_val or "", dst_key) is None:
-                            raise RuntimeError(f"Post-write decryption failed for user id={upd[-1]}")
-                    summary["migrated"] += 1
+                for sql, params in all_stmts:
+                    query(sql, params)
+                _verify_writes()
                 if use_tx:
                     tx_commit()
             except Exception:
@@ -341,7 +430,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         result = run_migration(query, old_secret, new_secret, dek, mode=args.mode)
         print(json.dumps(result, indent=2))
-        return 1 if result["unreadable_ids"] else 0
+        return 1 if (result["unreadable_ids"] or result["unreadable_thread_keys"]) else 0
     finally:
         close()
 

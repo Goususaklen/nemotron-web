@@ -279,6 +279,35 @@ def _run_remote_sandbox(entrypoint: str, files: Dict[str, str], deps: List[str],
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _canonicalize_relpath(raw_path: str) -> Optional[str]:
+    if not isinstance(raw_path, str):
+        return None
+    normalized = raw_path.replace("\\", "/")
+    if "\x00" in normalized or normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
+        return None
+    rel_parts = [p for p in normalized.split("/") if p not in ("", ".")]
+    if not rel_parts or ".." in rel_parts:
+        return None
+    return "/".join(rel_parts)
+
+
+def _canonicalize_workspace_files(files: Dict[str, str]) -> Tuple[Optional[Dict[str, str]], List[str]]:
+    canonical: Dict[str, str] = {}
+    errors: List[str] = []
+    for raw_fn, content in (files or {}).items():
+        canon = _canonicalize_relpath(raw_fn)
+        if canon is None:
+            errors.append(f"Rejected unsafe or invalid workspace path: {raw_fn!r}")
+            continue
+        if canon in canonical:
+            errors.append(f"Rejected colliding workspace path mapping to '{canon}': {raw_fn!r}")
+            continue
+        canonical[canon] = content
+    if errors:
+        return None, errors
+    return canonical, []
+
+
 def execute_build_and_test(
     entrypoint: str,
     files: Dict[str, str],
@@ -288,6 +317,30 @@ def execute_build_and_test(
     t_start = time.time()
     build_id = f"bld_{int(t_start)}_{os.urandom(3).hex()}"
     logs: List[str] = [f"[build] Starting {build_id} (entrypoint={entrypoint})"]
+
+    # Stage 0: Canonicalize workspace paths & entrypoint before any scanning or staging
+    canonical_files, path_errors = _canonicalize_workspace_files(files)
+    canon_entry = _canonicalize_relpath(entrypoint) if entrypoint else None
+    if not path_errors and entrypoint and canon_entry is None:
+        path_errors.append(f"Rejected unsafe or invalid entrypoint path: {entrypoint!r}")
+    if path_errors or canonical_files is None:
+        err_out = "\n".join(path_errors) or "Invalid workspace paths."
+        logs.extend([f"[path] {m}" for m in path_errors])
+        return {
+            "build_id": build_id,
+            "ok": False,
+            "isolation": "path-security-guard",
+            "duration_ms": round((time.time() - t_start) * 1000),
+            "dependencies": [],
+            "logs": logs,
+            "tests": {"passed": 0, "failed": 0, "total": 0, "output": ""},
+            "artifacts": [],
+            "output": err_out,
+            "diagnosis": None,
+        }
+    files = canonical_files
+    entrypoint = canon_entry or ""
+
     # Stage 1: Single-pass AST Security Pre-flight + Dependency Extraction
     safe, scan_msgs, deps = analyze_python_project(files)
     logs.extend([f"[scan] {m}" for m in scan_msgs])
@@ -350,13 +403,7 @@ def execute_build_and_test(
     with tempfile.TemporaryDirectory(prefix="c7_iso_") as tmpdir:
         tmp_root = Path(tmpdir).resolve()
         for fn, content in files.items():
-            raw_fn = fn.replace("\\", "/")
-            if "\x00" in raw_fn or raw_fn.startswith("/") or re.match(r"^[A-Za-z]:", raw_fn):
-                continue
-            rel_parts = [p for p in raw_fn.split("/") if p not in ("", ".")]
-            if not rel_parts or ".." in rel_parts:
-                continue
-            dest = (tmp_root / "/".join(rel_parts)).resolve()
+            dest = (tmp_root / fn).resolve()
             if not dest.is_relative_to(tmp_root):
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -422,8 +469,8 @@ def execute_build_and_test(
             }
 
         # Stage 5: Execute Entrypoint
-        target = os.path.join(tmpdir, os.path.normpath(entrypoint).lstrip("./\\"))
-        if not os.path.exists(target):
+        target_path = (tmp_root / entrypoint).resolve() if entrypoint else None
+        if target_path is None or not target_path.is_relative_to(tmp_root) or not target_path.exists():
             msg = f"Entrypoint {entrypoint} not found in workspace."
             logs.append(f"[error] {msg}")
             return {
@@ -438,6 +485,7 @@ def execute_build_and_test(
                 "output": msg,
                 "diagnosis": None,
             }
+        target = str(target_path)
 
         logs.append(f"[run] Executing {entrypoint} in scrubbed sandbox...")
         try:

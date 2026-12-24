@@ -1013,9 +1013,11 @@ def auth_verify_otp(req: VerifyOtpRequest, request: Request):
             files_j = (dec_fields[3] or "") or "{}"
             mem_t = dec_fields[4] or ""
             if matched_legacy_hash and can_rekey:
-                # Lazily re-key matched legacy user row to primary AUTH_SECRET only when all fields decrypt cleanly
+                # Conditional re-key so a concurrent /auth/sync write is never overwritten with a stale snapshot
                 db_query(
-                    "UPDATE users SET name = ?, email = ?, email_hash = ?, history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
+                    "UPDATE users SET name = ?, email = ?, email_hash = ?, history_json = ?, files_json = ?, memory_text = ? "
+                    "WHERE id = ? AND COALESCE(email_hash, '') = ? AND COALESCE(name, '') = ? AND COALESCE(email, '') = ? "
+                    "AND COALESCE(history_json, '') = ? AND COALESCE(files_json, '') = ? AND COALESCE(memory_text, '') = ?",
                     (
                         encrypt_field(name),
                         encrypt_field(db_email),
@@ -1024,8 +1026,28 @@ def auth_verify_otp(req: VerifyOtpRequest, request: Request):
                         encrypt_field(files_j),
                         encrypt_field(mem_t),
                         uid,
+                        cand_hash or "",
+                        row[1] or "",
+                        row[2] or "",
+                        row[4] or "",
+                        row[5] or "",
+                        row[6] or "",
                     ),
+                    retry=False,
                 )
+                fresh_row = db_query(
+                    "SELECT id, name, email, role, history_json, files_json, memory_text FROM users WHERE id = ?",
+                    (uid,),
+                    fetch="one",
+                )
+                if fresh_row:
+                    name = (_decrypt_field_opt(fresh_row[1]) or "") or name
+                    db_email = (_decrypt_field_opt(fresh_row[2]) or "") or db_email
+                    role = "owner" if is_owner else fresh_row[3]
+                    hist_j = (_decrypt_field_opt(fresh_row[4]) or "") or hist_j
+                    files_j = (_decrypt_field_opt(fresh_row[5]) or "") or files_j
+                    fresh_mem = _decrypt_field_opt(fresh_row[6])
+                    mem_t = mem_t if fresh_mem is None else fresh_mem
         else:
             name = (req.name or "").strip() or email.split("@")[0].capitalize()
             db_email = email
@@ -1764,6 +1786,11 @@ async def chat(
         yield json.dumps({"type": "status", "text": f"C7 V2.1 • {mode.upper()} ({route_reason})"}) + "\n"
         try:
             workspace = dict(req.files) if mode == "builder" else {}
+            v_engine = verification_engine.IndependentVerificationEngine()
+            pinned_vtests: Dict[str, str] = {}
+            pinned_vhash = ""
+            if mode == "builder":
+                pinned_vtests, pinned_vhash = v_engine.seal_verification_tests(dict(req.files))
             history_window = 6 if is_guest else 14
             convo = _normalize_convo(req.messages[-history_window:])
 
@@ -1921,8 +1948,14 @@ async def chat(
                 entrypoint_py = None
                 any_py = None
                 html_files = []
+                blocked_v_edits: List[str] = []
                 for fname, content in edits:
                     clean_name = fname.strip()
+                    norm_name = clean_name.replace("\\", "/").lstrip("./")
+                    if pinned_vtests and verification_engine.is_verification_test_path(norm_name):
+                        if pinned_vtests.get(norm_name) != content:
+                            blocked_v_edits.append(norm_name)
+                        continue
                     workspace[clean_name] = content
                     if clean_name.endswith(".py"):
                         any_py = clean_name
@@ -1930,6 +1963,11 @@ async def chat(
                             entrypoint_py = clean_name
                     elif clean_name.endswith(".html"):
                         html_files.append((clean_name, content))
+
+                if not pinned_vtests:
+                    cand_vtests, cand_vhash = v_engine.seal_verification_tests(workspace)
+                    if cand_vtests:
+                        pinned_vtests, pinned_vhash = cand_vtests, cand_vhash
 
                 for hname, hcontent in html_files:
                     yield json.dumps({
@@ -1958,18 +1996,19 @@ async def chat(
                     "diagnosis": report.get("diagnosis"),
                 }) + "\n"
 
-                # Independent Verification Engine check (seals verification_tests & emits verification_report.json)
-                v_engine = verification_engine.IndependentVerificationEngine()
-                _v_ws = dict(workspace)
-                sealed_vtests, base_vhash = v_engine.seal_verification_tests(_v_ws)
-                if sealed_vtests:
-                    _v_ws, _blocked_v = v_engine.apply_auto_heal_patch(_v_ws, {}, sealed_vtests)
+                # Independent Verification Engine check (keeps input or first-generated verification tests immutable)
+                if pinned_vtests:
+                    _v_ws, _blocked_v = v_engine.apply_auto_heal_patch(dict(workspace), {}, pinned_vtests)
                     v_report = await asyncio.to_thread(
                         v_engine.verify,
                         _v_ws,
                         req.files,
-                        base_vhash,
+                        pinned_vhash,
                     )
+                    tampered_flag = bool(v_report.tests_tampered or blocked_v_edits or _blocked_v)
+                    v_reason = v_report.reason
+                    if blocked_v_edits and not v_report.tests_tampered:
+                        v_reason = (v_reason + f" | Blocked verification test edit(s): {', '.join(blocked_v_edits)}").strip(" |")
                     v_json = v_report.to_json()
                     _v_ws["verification_report.json"] = v_json
                     yield json.dumps({
@@ -1982,8 +2021,8 @@ async def chat(
                         "execution_time": v_report.execution_time,
                         "source_hash": v_report.source_hash[:12],
                         "test_hash": v_report.test_hash[:12],
-                        "tampered": v_report.tests_tampered,
-                        "reason": v_report.reason,
+                        "tampered": tampered_flag,
+                        "reason": v_reason,
                         "report_json": v_json,
                     }) + "\n"
 
@@ -2135,14 +2174,21 @@ async def api_get_threads(request: _C7SyncRequest):
             raise HTTPException(status_code=503, detail="Cloud chat sync temporarily unavailable.")
     if not rows or not rows[0][0]:
         return {"threads": [], "updated_at": 0}
-    decoded_raw = decrypt_field(rows[0][0])
-    threads = _safe_json_loads(decoded_raw, [])
+    decoded_raw = _decrypt_field_opt(rows[0][0])
+    if decoded_raw is None:
+        raise HTTPException(status_code=503, detail="Stored thread snapshot could not be decrypted.")
+    try:
+        threads = _c7_json.loads(decoded_raw)
+    except Exception:
+        raise HTTPException(status_code=503, detail="Stored thread snapshot is unreadable.")
+    if not isinstance(threads, list):
+        raise HTTPException(status_code=503, detail="Stored thread snapshot is invalid.")
     try:
         updated_at = int(rows[0][1] or 0)
     except (TypeError, ValueError):
         updated_at = 0
     out: Dict[str, Any] = {
-        "threads": threads if isinstance(threads, list) else [],
+        "threads": threads,
         "updated_at": updated_at,
     }
     if degraded:

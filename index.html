@@ -1599,6 +1599,49 @@
       return hdrs;
     }
     let _authExpiredToastAt = 0;
+    function _tokenUid(tok) {
+      try {
+        if (!tok || typeof tok !== "string" || !tok.includes(".")) return "";
+        const seg = tok.split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+        const padded = seg + "=".repeat((4 - (seg.length % 4)) % 4);
+        const data = JSON.parse(atob(padded));
+        return data && data.uid !== undefined && data.uid !== null ? String(data.uid) : "";
+      } catch (_) {
+        return "";
+      }
+    }
+    function resetLocalAccountState(clearOwnerUid = true) {
+      _chatExpanded = false;
+      history = [];
+      files = { "main.py": 'print("C7 v2.1 Ready")\n' };
+      checkpoints = [];
+      memoryText = "";
+      activeFile = "main.py";
+      safeRemoveStorage("c7_history");
+      safeRemoveStorage("c7_files");
+      safeRemoveStorage("swl_cp");
+      safeRemoveStorage("c7_memory");
+      safeRemoveStorage("c7_draft_v1");
+      safeRemoveStorage("c7_gh_repo");
+      safeRemoveStorage("c7_gh_branch");
+      if (clearOwnerUid) safeRemoveStorage("c7_owner_uid");
+      if (typeof _makeThreadId === "function" && typeof c7Threads !== "undefined") {
+        const nid = _makeThreadId();
+        c7Threads = [{ id: nid, title: "New Chat", pinned: false, updatedAt: Date.now(), messages: [] }];
+        activeThreadId = nid;
+        safeRemoveStorage("c7_threads_v1");
+        safeRemoveStorage("c7_active_thread_v1");
+        if (typeof _origPersistThreads === "function") _origPersistThreads();
+        else if (typeof _persistThreads === "function") _persistThreads();
+      }
+      const memEl = document.getElementById("memoryInput");
+      if (memEl) memEl.value = "";
+      const inpEl = document.getElementById("promptInput");
+      if (inpEl) inpEl.value = "";
+      if (typeof renderChat === "function") renderChat();
+      if (typeof renderWorkspace === "function") renderWorkspace();
+      if (typeof renderThreadList === "function") renderThreadList();
+    }
     function clearSessionState(clearAllLocal = false) {
       if (typeof abortActiveStream === "function") abortActiveStream(true);
       if (typeof _cloudSyncTimer !== "undefined" && _cloudSyncTimer) clearTimeout(_cloudSyncTimer);
@@ -1609,37 +1652,7 @@
       safeRemoveStorage("c7_user");
       safeRemoveStorage("c7_gh_token");
       safeRemoveStorage("swl_pin");
-      if (clearAllLocal) {
-        _chatExpanded = false;
-        history = [];
-        files = { "main.py": 'print("C7 v2.1 Ready")\n' };
-        checkpoints = [];
-        memoryText = "";
-        activeFile = "main.py";
-        safeRemoveStorage("c7_history");
-        safeRemoveStorage("c7_files");
-        safeRemoveStorage("swl_cp");
-        safeRemoveStorage("c7_memory");
-        safeRemoveStorage("c7_draft_v1");
-        safeRemoveStorage("c7_gh_repo");
-        safeRemoveStorage("c7_gh_branch");
-        if (typeof _makeThreadId === "function" && typeof c7Threads !== "undefined") {
-          const nid = _makeThreadId();
-          c7Threads = [{ id: nid, title: "New Chat", pinned: false, updatedAt: Date.now(), messages: [] }];
-          activeThreadId = nid;
-          safeRemoveStorage("c7_threads_v1");
-          safeRemoveStorage("c7_active_thread_v1");
-          if (typeof _origPersistThreads === "function") _origPersistThreads();
-          else if (typeof _persistThreads === "function") _persistThreads();
-        }
-        const memEl = document.getElementById("memoryInput");
-        if (memEl) memEl.value = "";
-        const inpEl = document.getElementById("promptInput");
-        if (inpEl) inpEl.value = "";
-        if (typeof renderChat === "function") renderChat();
-        if (typeof renderWorkspace === "function") renderWorkspace();
-        if (typeof renderThreadList === "function") renderThreadList();
-      }
+      if (clearAllLocal) resetLocalAccountState(true);
       if (typeof updateAuthUI === "function") updateAuthUI();
     }
     function handleAuthExpired(reason = "Session expired. Please sign in again.", failedToken) {
@@ -1655,12 +1668,29 @@
     }
     window.addEventListener("storage", ev => {
       if (ev.key === "c7_token") {
-        const nextTok = ev.newValue || "";
-        if (!nextTok && authToken) {
-          clearSessionState(false);
+        const nextTok = safeGetStorage("c7_token", "");
+        if (!nextTok) {
+          if (authToken) clearSessionState(false);
         } else if (nextTok !== authToken) {
+          const nextUid = _tokenUid(nextTok);
+          const curUid = _tokenUid(authToken) || safeGetStorage("c7_owner_uid", "") || (currentUser && currentUser.id != null ? String(currentUser.id) : "");
+          const accountChanged = !curUid || !nextUid || String(nextUid) !== String(curUid);
+          if (accountChanged) {
+            if (typeof abortActiveStream === "function") abortActiveStream(true);
+            if (typeof _cloudSyncTimer !== "undefined" && _cloudSyncTimer) clearTimeout(_cloudSyncTimer);
+            _sessionGhToken = "";
+            resetLocalAccountState(true);
+            if (nextUid) safeSetStorage("c7_owner_uid", nextUid);
+            const storedUser = safeJsonStorage("c7_user", null);
+            currentUser = (storedUser && nextUid && String(storedUser.id) === String(nextUid)) ? storedUser : null;
+          }
           authToken = nextTok;
           if (typeof updateAuthUI === "function") updateAuthUI();
+          if (accountChanged && typeof refreshSession === "function") {
+            refreshSession().then(() => {
+              if (authToken === nextTok && typeof pullCloudThreads === "function") pullCloudThreads(false);
+            });
+          }
         }
       }
     });
@@ -3565,32 +3595,67 @@ window.addEventListener("error", function(e) {
         });
         const data = await res.json().catch(() => ({ detail: "Server busy (HTTP " + res.status + ")" }));
         if (!res.ok) { st.textContent = data.detail || "Verification failed."; return false; }
-        clearSessionState(true);
-        authToken = data.token;
+        const prevOwnerUid = safeGetStorage("c7_owner_uid", "") || (currentUser && currentUser.id != null ? String(currentUser.id) : "");
+        const nextOwnerUid = data.user && data.user.id != null ? String(data.user.id) : "";
+        const isSameAccount = !!prevOwnerUid && !!nextOwnerUid && nextOwnerUid === prevOwnerUid;
+        const sync = data.sync || {};
+        if (!isSameAccount) {
+          clearSessionState(true);
+          history = Array.isArray(sync.history) ? sync.history : [];
+          files = (sync.files && typeof sync.files === "object" && Object.keys(sync.files).length)
+            ? sync.files
+            : { "main.py": 'print("C7 v2.1 Ready")\n' };
+          memoryText = typeof sync.memory === "string" ? sync.memory : "";
+        } else {
+          if (typeof abortActiveStream === "function") abortActiveStream(true);
+          if (typeof _cloudSyncTimer !== "undefined" && _cloudSyncTimer) clearTimeout(_cloudSyncTimer);
+          if (!history.length && Array.isArray(sync.history) && sync.history.length) history = sync.history;
+          const fileKeys = Object.keys(files || {});
+          const onlyStarterFile = fileKeys.length === 0 || (fileKeys.length === 1 && fileKeys[0] === "main.py" && files["main.py"] === 'print("C7 v2.1 Ready")\n');
+          if (onlyStarterFile && sync.files && typeof sync.files === "object" && Object.keys(sync.files).length) {
+            files = sync.files;
+          }
+          if (!memoryText && typeof sync.memory === "string" && sync.memory) memoryText = sync.memory;
+        }
+        const verifiedTok = data.token;
+        authToken = verifiedTok;
         currentUser = data.user;
         safeSetStorage("c7_token", authToken);
         safeSetStorage("c7_user", JSON.stringify(currentUser));
-        const sync = data.sync || {};
-        history = Array.isArray(sync.history) ? sync.history : [];
-        files = (sync.files && typeof sync.files === "object" && Object.keys(sync.files).length)
-          ? sync.files
-          : { "main.py": 'print("C7 v2.1 Ready")\n' };
-        memoryText = typeof sync.memory === "string" ? sync.memory : "";
+        if (nextOwnerUid) safeSetStorage("c7_owner_uid", nextOwnerUid);
         activeFile = Object.keys(files)[0] || "main.py";
         _persistHistorySafe(history);
+        safeSetStorage("c7_memory", memoryText);
         syncFiles();
         document.getElementById("memoryInput").value = memoryText;
         if (typeof _makeThreadId === "function" && typeof c7Threads !== "undefined") {
-          const nid = _makeThreadId();
-          c7Threads = [{ id: nid, title: _threadTitleFrom(history), pinned: false, updatedAt: Date.now(), messages: history.slice(-40) }];
-          activeThreadId = nid;
-          if (typeof _origPersistThreads === "function") _origPersistThreads();
-          if (typeof renderThreadList === "function") renderThreadList();
+          if (!isSameAccount) {
+            const nid = _makeThreadId();
+            c7Threads = [{ id: nid, title: _threadTitleFrom(history), pinned: false, updatedAt: Date.now(), messages: history.slice(-40) }];
+            activeThreadId = nid;
+            if (typeof _origPersistThreads === "function") _origPersistThreads();
+            if (typeof renderThreadList === "function") renderThreadList();
+          } else if (history.length) {
+            let cur = c7Threads.find(t => t.id === activeThreadId);
+            if (!cur) {
+              cur = { id: _makeThreadId(), title: _threadTitleFrom(history), pinned: false, updatedAt: Date.now(), messages: history.slice(-40) };
+              c7Threads.unshift(cur);
+              activeThreadId = cur.id;
+              if (typeof _origPersistThreads === "function") _origPersistThreads();
+            }
+            if (typeof renderThreadList === "function") renderThreadList();
+          }
         }
         updateAuthUI();
         renderChat();
         renderWorkspace();
-        if (typeof pullCloudThreads === "function") pullCloudThreads(false);
+        if (typeof pullCloudThreads === "function") {
+          pullCloudThreads(false).then(ok => {
+            if (isSameAccount && ok && authToken === verifiedTok && typeof pushCloudThreads === "function") {
+              pushCloudThreads();
+            }
+          });
+        }
         st.textContent = "Signed in as " + currentUser.name;
         return true;
       }, { loadingText: "Verifying...", okText: "✓ Signed in", errText: "! Invalid" });
@@ -3610,6 +3675,7 @@ window.addEventListener("error", function(e) {
         if (!data || !data.user || authToken !== reqToken) return;
         currentUser = data.user;
         safeSetStorage("c7_user", JSON.stringify(currentUser));
+        if (currentUser && currentUser.id != null) safeSetStorage("c7_owner_uid", String(currentUser.id));
         updateAuthUI();
       } catch (_) {}
     }
@@ -3971,9 +4037,10 @@ window.addEventListener("error", function(e) {
         });
         if (res.status === 401) { handleAuthExpired(undefined, tok); return false; }
         if (!res.ok) return false;
-        const data = await res.json().catch(() => ({}));
+        const data = await res.json().catch(() => null);
+        if (!data || !Array.isArray(data.threads)) return false;
         if (authToken !== tok) return false;
-        const remote = Array.isArray(data.threads) ? data.threads : [];
+        const remote = data.threads;
         const byId = new Map();
         c7Threads.forEach(t => { if (t && t.id) byId.set(t.id, t); });
         let changed = false;
