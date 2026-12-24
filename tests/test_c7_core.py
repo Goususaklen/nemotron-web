@@ -258,5 +258,113 @@ class TestC7Mission002Hardening(unittest.TestCase):
             self.assertFalse(report.static_analysis_ok)
 
 
+class TestC7AuthSecretMigration(unittest.TestCase):
+    def test_prod_rejects_missing_auth_secret_without_app_pin_fallback(self):
+        from unittest import mock
+
+        with mock.patch.dict(
+            os.environ,
+            {"RENDER": "true", "APP_PIN": "998877", "NVIDIA_API_KEY": "nvapi-fake", "AUTH_SECRET": ""},
+            clear=False,
+        ):
+            with self.assertRaises(RuntimeError):
+                main._resolve_auth_secrets()
+
+        with mock.patch.dict(
+            os.environ,
+            {"RENDER": "true", "AUTH_SECRET": "too-short"},
+            clear=False,
+        ):
+            with self.assertRaises(RuntimeError):
+                main._resolve_auth_secrets()
+
+    def test_dual_read_decrypt_and_token_transition(self):
+        from unittest import mock
+
+        old_secret = "old-pin-or-secret-value"
+        new_secret = "new-strong-random-auth-secret-32-plus-bytes!"
+        dek = "test-dek"
+        old_key = main.hashlib.sha256(dek.encode() + old_secret.encode()).digest()
+        new_key = main.hashlib.sha256(dek.encode() + new_secret.encode()).digest()
+
+        legacy_cipher = main._encrypt_with_key("legacy-user@example.com", old_key)
+        with mock.patch.object(main, "AUTH_SECRET", new_secret.encode()), \
+             mock.patch.object(main, "PREV_AUTH_SECRET", old_secret.encode()), \
+             mock.patch.object(main, "ENC_MASTER_KEY", new_key), \
+             mock.patch.object(main, "PREV_ENC_MASTER_KEY", old_key):
+            self.assertEqual(main.decrypt_field(legacy_cipher), "legacy-user@example.com")
+            self.assertEqual(len(main.blind_index_candidates("legacy-user@example.com")), 2)
+
+            # Legacy token signed with PREV_AUTH_SECRET verifies during transition
+            import base64, hashlib, hmac, json, time
+            payload = json.dumps({"uid": 7, "eh": "h", "role": "member", "iat": int(time.time()), "exp": int(time.time()) + 300}).encode()
+            b64 = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+            sig = hmac.new(old_secret.encode(), b64.encode(), hashlib.sha256).hexdigest()
+            self.assertEqual(main.verify_token(f"Bearer {b64}.{sig}")["uid"], 7)
+
+    def test_migration_dry_run_apply_and_rollback(self):
+        import sqlite3
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+        import migrate_auth_secret as mig
+
+        old_secret = "legacy-app-pin-1234"
+        new_secret = "dedicated-auth-secret-0123456789abcdef-strong"
+        dek = "unit-dek"
+        old_key = mig.derive_master_key(dek, old_secret)
+        new_key = mig.derive_master_key(dek, new_secret)
+
+        with tempfile.TemporaryDirectory() as td:
+            db_path = os.path.join(td, "users.db")
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT, email_hash TEXT, history_json TEXT, files_json TEXT, memory_text TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO users (name, email, email_hash, history_json, files_json, memory_text) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    mig.encrypt_v1("Alice", old_key),
+                    mig.encrypt_v1("alice@example.com", old_key),
+                    mig.blind_index("alice@example.com", old_key),
+                    mig.encrypt_v1('[{"role":"user","content":"hi"}]', old_key),
+                    mig.encrypt_v1('{"main.py":"print(1)"}', old_key),
+                    mig.encrypt_v1("prefers concise answers", old_key),
+                ),
+            )
+            conn.commit()
+            conn.close()
+
+            q, close = mig._open_sqlite_runner(mig.Path(db_path))
+            try:
+                dry = mig.run_migration(q, old_secret, new_secret, dek, mode="dry-run")
+                self.assertEqual(dry["ready_to_migrate"], 1)
+                self.assertEqual(dry["migrated"], 0)
+
+                applied = mig.run_migration(q, old_secret, new_secret, dek, mode="apply")
+                self.assertEqual(applied["migrated"], 1)
+                row = q("SELECT email, email_hash FROM users WHERE id = 1", ())[0]
+                self.assertEqual(mig.decrypt_v1(row[0], new_key), "alice@example.com")
+                self.assertEqual(row[1], mig.blind_index("alice@example.com", new_key))
+                self.assertIsNone(mig.decrypt_v1(row[0], old_key))
+
+                # Rollback restores exact readability under old_secret
+                rolled = mig.run_migration(q, old_secret, new_secret, dek, mode="rollback")
+                self.assertEqual(rolled["migrated"], 1)
+                row2 = q("SELECT email, email_hash FROM users WHERE id = 1", ())[0]
+                self.assertEqual(mig.decrypt_v1(row2[0], old_key), "alice@example.com")
+                self.assertEqual(row2[1], mig.blind_index("alice@example.com", old_key))
+            finally:
+                close()
+
+    def test_frontend_auth_headers_wired_for_protected_routes(self):
+        html_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "index.html")
+        with open(html_path, encoding="utf-8") as fh:
+            html = fh.read()
+        self.assertIn("function buildAuthHeaders(", html)
+        self.assertIn('fetch("/reverse-inspect", { method: "POST", headers: buildAuthHeaders(false)', html)
+        self.assertIn('fetch("/nodes", { headers: buildAuthHeaders(false) })', html)
+        self.assertIn('fetch("/github/pull", {\n          method: "POST",\n          headers: buildAuthHeaders(true)', html)
+        self.assertIn('fetch("/verify", {\n          method: "POST",\n          headers: buildAuthHeaders(true)', html)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,13 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Compile check & Run C7 V2.1 test suite
+      - name: Compile check, dependency check & Run C7 V2.1 test suite
         run: |
-          python3 -m py_compile main.py sandbox_service.py verification_engine.py direct_device.py tests/test_c7_core.py tests/test_verification_engine.py
+          pip check
+          python3 -m py_compile main.py sandbox_service.py verification_engine.py direct_device.py scripts/migrate_auth_secret.py tests/test_c7_core.py tests/test_verification_engine.py
           python3 -m unittest discover -s tests -p "test_*.py" -v
+      - name: Dependency advisory scan (non-blocking)
+        continue-on-error: true
+        run: |
+          pip install --quiet pip-audit
+          pip-audit -r requirements.txt

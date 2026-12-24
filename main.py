@@ -118,25 +118,39 @@ async def security_headers_middleware(request: Request, call_next):
     return response
 
 
-# --- CRYPTOGRAPHY & EPHEMERAL SECRET HYGIENE ---
-_RAW_SECRET = (
-    os.environ.get("AUTH_SECRET")
-    or os.environ.get("APP_PIN")
-    or os.environ.get("NVIDIA_API_KEY")
-    or ""
-).strip()
+# --- CRYPTOGRAPHY & FAIL-CLOSED SECRET HYGIENE ---
+def _resolve_auth_secrets() -> Tuple[bytes, Optional[bytes], bytes, Optional[bytes]]:
+    dedicated = os.environ.get("AUTH_SECRET", "").strip()
+    previous = os.environ.get("AUTH_SECRET_PREVIOUS", "").strip()
+    dek = (os.environ.get("DATA_ENCRYPTION_KEY") or "").encode("utf-8")
+    in_prod = bool(os.environ.get("RENDER")) or os.environ.get("C7_ENV", "").strip().lower() == "production"
 
-if not _RAW_SECRET:
-    _RAW_SECRET = secrets.token_hex(32)
-    print("WARNING: AUTH_SECRET unset; using ephemeral per-boot signing key.")
-elif not os.environ.get("AUTH_SECRET", "").strip():
-    print("WARNING: AUTH_SECRET unset; falling back to APP_PIN/NVIDIA_API_KEY (migrate to dedicated AUTH_SECRET).")
+    if dedicated:
+        if in_prod and len(dedicated) < 32:
+            raise RuntimeError("AUTH_SECRET must be at least 32 characters in production.")
+        primary_raw = dedicated
+    elif in_prod:
+        raise RuntimeError(
+            "AUTH_SECRET is required in production. Do not rely on APP_PIN or NVIDIA_API_KEY fallbacks. "
+            "Run scripts/migrate_auth_secret.py with AUTH_SECRET_PREVIOUS before switching keys."
+        )
+    else:
+        primary_raw = secrets.token_hex(32)
+        print("WARNING: AUTH_SECRET unset in non-production mode; using ephemeral per-boot signing key.")
 
-AUTH_SECRET = _RAW_SECRET.encode("utf-8")
+    primary_secret = primary_raw.encode("utf-8")
+    primary_master = hashlib.sha256(dek + primary_secret).digest()
 
-ENC_MASTER_KEY = hashlib.sha256(
-    (os.environ.get("DATA_ENCRYPTION_KEY") or "").encode("utf-8") + AUTH_SECRET
-).digest()
+    prev_secret: Optional[bytes] = None
+    prev_master: Optional[bytes] = None
+    if previous and previous != primary_raw:
+        prev_secret = previous.encode("utf-8")
+        prev_master = hashlib.sha256(dek + prev_secret).digest()
+
+    return primary_secret, prev_secret, primary_master, prev_master
+
+
+AUTH_SECRET, PREV_AUTH_SECRET, ENC_MASTER_KEY, PREV_ENC_MASTER_KEY = _resolve_auth_secrets()
 
 TURSO_URL = os.environ.get("TURSO_DATABASE_URL", "").strip().replace("libsql://", "https://").rstrip("/")
 TURSO_TOKEN = os.environ.get("TURSO_AUTH_TOKEN", "").strip()
@@ -180,20 +194,30 @@ def get_async_pooled_client(base_url: str, api_key: str, timeout: float = 30.0, 
     return client.with_options(timeout=make_provider_timeout(timeout, connect_timeout=connect_timeout))
 
 
-def blind_index(value: str) -> str:
+def blind_index(value: str, master_key: Optional[bytes] = None) -> str:
     clean = value.strip().lower().encode("utf-8")
-    return hmac.new(ENC_MASTER_KEY, b"idx:" + clean, hashlib.sha256).hexdigest()
+    key = ENC_MASTER_KEY if master_key is None else master_key
+    return hmac.new(key, b"idx:" + clean, hashlib.sha256).hexdigest()
 
 
-def encrypt_field(plaintext: str) -> str:
+def blind_index_candidates(value: str) -> List[str]:
+    hashes = [blind_index(value, ENC_MASTER_KEY)]
+    if PREV_ENC_MASTER_KEY is not None:
+        legacy = blind_index(value, PREV_ENC_MASTER_KEY)
+        if legacy not in hashes:
+            hashes.append(legacy)
+    return hashes
+
+
+def _encrypt_with_key(plaintext: str, master_key: bytes) -> str:
     if plaintext is None:
         plaintext = ""
     if plaintext.startswith("enc:v1:"):
         return plaintext
     raw = plaintext.encode("utf-8")
     iv = os.urandom(16)
-    enc_key = hmac.new(ENC_MASTER_KEY, b"enc:" + iv, hashlib.sha256).digest()
-    mac_key = hmac.new(ENC_MASTER_KEY, b"mac:" + iv, hashlib.sha256).digest()
+    enc_key = hmac.new(master_key, b"enc:" + iv, hashlib.sha256).digest()
+    mac_key = hmac.new(master_key, b"mac:" + iv, hashlib.sha256).digest()
     stream = bytearray()
     counter = 0
     while len(stream) < len(raw):
@@ -205,19 +229,17 @@ def encrypt_field(plaintext: str) -> str:
     return "enc:v1:" + blob
 
 
-def decrypt_field(stored: str) -> str:
-    if not stored:
-        return ""
-    if not stored.startswith("enc:v1:"):
-        return stored
+def _decrypt_with_key(stored: str, master_key: bytes) -> Optional[str]:
     try:
         blob = base64.urlsafe_b64decode(stored[7:].encode("ascii"))
+        if len(blob) < 48:
+            return None
         iv, tag, cipher = blob[:16], blob[16:48], blob[48:]
-        enc_key = hmac.new(ENC_MASTER_KEY, b"enc:" + iv, hashlib.sha256).digest()
-        mac_key = hmac.new(ENC_MASTER_KEY, b"mac:" + iv, hashlib.sha256).digest()
+        enc_key = hmac.new(master_key, b"enc:" + iv, hashlib.sha256).digest()
+        mac_key = hmac.new(master_key, b"mac:" + iv, hashlib.sha256).digest()
         expected_tag = hmac.new(mac_key, iv + cipher, hashlib.sha256).digest()
         if not hmac.compare_digest(tag, expected_tag):
-            return ""
+            return None
         stream = bytearray()
         counter = 0
         while len(stream) < len(cipher):
@@ -226,7 +248,26 @@ def decrypt_field(stored: str) -> str:
         plain = bytes(a ^ b for a, b in zip(cipher, stream[: len(cipher)]))
         return plain.decode("utf-8")
     except Exception:
+        return None
+
+
+def encrypt_field(plaintext: str) -> str:
+    return _encrypt_with_key(plaintext, ENC_MASTER_KEY)
+
+
+def decrypt_field(stored: str) -> str:
+    if not stored:
         return ""
+    if not stored.startswith("enc:v1:"):
+        return stored
+    primary_plain = _decrypt_with_key(stored, ENC_MASTER_KEY)
+    if primary_plain is not None:
+        return primary_plain
+    if PREV_ENC_MASTER_KEY is not None:
+        legacy_plain = _decrypt_with_key(stored, PREV_ENC_MASTER_KEY)
+        if legacy_plain is not None:
+            return legacy_plain
+    return ""
 
 
 # --- TURSO + LOCAL SQLITE LAYER ---
@@ -395,8 +436,15 @@ def verify_token(auth_header: Optional[str]) -> Optional[dict]:
     if "." not in token:
         return None
     b64, sig = token.rsplit(".", 1)
-    expected = hmac.new(AUTH_SECRET, b64.encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(sig, expected):
+    valid_sig = False
+    for secret_key in (AUTH_SECRET, PREV_AUTH_SECRET):
+        if secret_key is None:
+            continue
+        expected = hmac.new(secret_key, b64.encode(), hashlib.sha256).hexdigest()
+        if hmac.compare_digest(sig, expected):
+            valid_sig = True
+            break
+    if not valid_sig:
         return None
     try:
         padded = b64 + "=" * (-len(b64) % 4)
@@ -707,11 +755,17 @@ def auth_verify_otp(req: VerifyOtpRequest, request: Request):
 
     OTP_STORE.pop(e_hash, None)
 
-    row = db_query(
-        "SELECT id, name, email, role, history_json, files_json, memory_text FROM users WHERE email_hash = ?",
-        (e_hash,),
-        fetch="one",
-    )
+    row = None
+    matched_legacy_hash = False
+    for idx_pos, cand_hash in enumerate(blind_index_candidates(email)):
+        row = db_query(
+            "SELECT id, name, email, role, history_json, files_json, memory_text FROM users WHERE email_hash = ?",
+            (cand_hash,),
+            fetch="one",
+        )
+        if row:
+            matched_legacy_hash = idx_pos > 0
+            break
 
     owner_email = os.environ.get("OWNER_EMAIL", "").strip().lower()
     existing_owner = db_query("SELECT id FROM users WHERE role = 'owner' LIMIT 1", fetch="one")
@@ -725,6 +779,20 @@ def auth_verify_otp(req: VerifyOtpRequest, request: Request):
         hist_j = decrypt_field(row[4]) or "[]"
         files_j = decrypt_field(row[5]) or "{}"
         mem_t = decrypt_field(row[6]) or ""
+        if matched_legacy_hash:
+            # Lazily re-key matched legacy user row to primary AUTH_SECRET
+            db_query(
+                "UPDATE users SET name = ?, email = ?, email_hash = ?, history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
+                (
+                    encrypt_field(name),
+                    encrypt_field(db_email),
+                    e_hash,
+                    encrypt_field(hist_j),
+                    encrypt_field(files_j),
+                    encrypt_field(mem_t),
+                    uid,
+                ),
+            )
     else:
         name = (req.name or "").strip() or email.split("@")[0].capitalize()
         db_email = email

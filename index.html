@@ -1555,6 +1555,12 @@
 
   <script>
     let authToken = localStorage.getItem("c7_token") || "";
+    function buildAuthHeaders(includeJson = false) {
+      const hdrs = { "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
+      if (includeJson) hdrs["Content-Type"] = "application/json";
+      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+      return hdrs;
+    }
     let currentUser = JSON.parse(localStorage.getItem("c7_user") || "null");
     let history = JSON.parse(localStorage.getItem("c7_history") || "[]").filter(m => m.role === "user" || (m.content && m.content.trim()));
     let files = JSON.parse(localStorage.getItem("c7_files") || '{"main.py":"print(\\"C7 v2.1 Ready\\")\\n"}');
@@ -2109,7 +2115,7 @@
         const fd = new FormData();
         fd.append("file", file);
         c7Toast("Inspecting " + file.name + "...");
-        const res = await fetch("/reverse-inspect", { method: "POST", body: fd });
+        const res = await fetch("/reverse-inspect", { method: "POST", headers: buildAuthHeaders(false), body: fd });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.detail || "Inspect failed (HTTP " + res.status + ")");
         saveCheckpoint("Inspected " + file.name);
@@ -3090,7 +3096,7 @@ window.addEventListener("error", function(e) {
         st.textContent = "Pulling " + repo + "@" + branch + "...";
         const res = await fetch("/github/pull", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: buildAuthHeaders(true),
           body: JSON.stringify({ repo, branch, token })
         });
         const data = await res.json();
@@ -3137,7 +3143,11 @@ window.addEventListener("error", function(e) {
       const box = document.getElementById("nodesList");
       box.innerHTML = createSkeletonHTML(["w-72", "w-48"]);
       try {
-        const res = await fetch("/nodes");
+        const res = await fetch("/nodes", { headers: buildAuthHeaders(false) });
+        if (res.status === 401 || res.status === 403) {
+          box.textContent = "Owner sign-in required to view registered hardware nodes.";
+          return;
+        }
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         const entries = Object.entries(data.nodes || {});
@@ -3333,7 +3343,7 @@ window.addEventListener("error", function(e) {
         terminal.textContent = "$ Running Independent Verification Engine...";
         const res = await fetch("/verify", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: buildAuthHeaders(true),
           body: JSON.stringify({ files: files || {} })
         });
         const data = await res.json();
