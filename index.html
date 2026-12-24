@@ -1254,8 +1254,12 @@
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
   <script>
     (function(){
-      var t = localStorage.getItem("c7_theme") || "hardware";
-      document.documentElement.setAttribute("data-theme", t);
+      try {
+        var t = localStorage.getItem("c7_theme") || "hardware";
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (_) {
+        document.documentElement.setAttribute("data-theme", "hardware");
+      }
     })();
   </script>
 </head>
@@ -1554,17 +1558,181 @@
   <input type="file" id="binInput" style="display:none" onchange="handleBinaryInspect(event)" />
 
   <script>
-    let authToken = localStorage.getItem("c7_token") || "";
-    let currentUser = JSON.parse(localStorage.getItem("c7_user") || "null");
-    let history = JSON.parse(localStorage.getItem("c7_history") || "[]").filter(m => m.role === "user" || (m.content && m.content.trim()));
-    let files = JSON.parse(localStorage.getItem("c7_files") || '{"main.py":"print(\\"C7 v2.1 Ready\\")\\n"}');
-    let checkpoints = JSON.parse(localStorage.getItem("swl_cp") || "[]");
-    let memoryText = localStorage.getItem("c7_memory") || "";
+    function safeGetStorage(key, fallback = "") {
+      try {
+        const v = localStorage.getItem(key);
+        return v === null ? fallback : v;
+      } catch (_) {
+        return fallback;
+      }
+    }
+    function safeSetStorage(key, val) {
+      try {
+        localStorage.setItem(key, val);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+    function safeRemoveStorage(key) {
+      try { localStorage.removeItem(key); } catch (_) {}
+    }
+    function safeJsonStorage(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return fallback;
+        const parsed = JSON.parse(raw);
+        return parsed === null || parsed === undefined ? fallback : parsed;
+      } catch (_) {
+        return fallback;
+      }
+    }
+
+    let authToken = safeGetStorage("c7_token", "");
+    let _sessionGhToken = "";
+    safeRemoveStorage("c7_gh_token");
+    function buildAuthHeaders(includeJson = false, includePin = true) {
+      const hdrs = {};
+      if (includePin) hdrs["X-App-Pin"] = safeGetStorage("swl_pin", "guest") || "guest";
+      if (includeJson) hdrs["Content-Type"] = "application/json";
+      if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+      return hdrs;
+    }
+    let _authExpiredToastAt = 0;
+    function _tokenUid(tok) {
+      try {
+        if (!tok || typeof tok !== "string" || !tok.includes(".")) return "";
+        const seg = tok.split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+        const padded = seg + "=".repeat((4 - (seg.length % 4)) % 4);
+        const data = JSON.parse(atob(padded));
+        return data && data.uid !== undefined && data.uid !== null ? String(data.uid) : "";
+      } catch (_) {
+        return "";
+      }
+    }
+    function resetLocalAccountState(clearOwnerUid = true) {
+      _chatExpanded = false;
+      history = [];
+      files = { "main.py": 'print("C7 v2.1 Ready")\n' };
+      checkpoints = [];
+      memoryText = "";
+      activeFile = "main.py";
+      safeRemoveStorage("c7_history");
+      safeRemoveStorage("c7_files");
+      safeRemoveStorage("swl_cp");
+      safeRemoveStorage("c7_memory");
+      safeRemoveStorage("c7_draft_v1");
+      safeRemoveStorage("c7_gh_repo");
+      safeRemoveStorage("c7_gh_branch");
+      if (clearOwnerUid) safeRemoveStorage("c7_owner_uid");
+      if (typeof _makeThreadId === "function" && typeof c7Threads !== "undefined") {
+        const nid = _makeThreadId();
+        c7Threads = [{ id: nid, title: "New Chat", pinned: false, updatedAt: Date.now(), messages: [] }];
+        activeThreadId = nid;
+        safeRemoveStorage("c7_threads_v1");
+        safeRemoveStorage("c7_active_thread_v1");
+        if (typeof _origPersistThreads === "function") _origPersistThreads();
+        else if (typeof _persistThreads === "function") _persistThreads();
+      }
+      const memEl = document.getElementById("memoryInput");
+      if (memEl) memEl.value = "";
+      const inpEl = document.getElementById("promptInput");
+      if (inpEl) inpEl.value = "";
+      if (typeof renderChat === "function") renderChat();
+      if (typeof renderWorkspace === "function") renderWorkspace();
+      if (typeof renderThreadList === "function") renderThreadList();
+    }
+    function clearSessionState(clearAllLocal = false) {
+      if (typeof abortActiveStream === "function") abortActiveStream(true);
+      if (typeof _cloudSyncTimer !== "undefined" && _cloudSyncTimer) clearTimeout(_cloudSyncTimer);
+      authToken = "";
+      currentUser = null;
+      _sessionGhToken = "";
+      safeRemoveStorage("c7_token");
+      safeRemoveStorage("c7_user");
+      safeRemoveStorage("c7_gh_token");
+      safeRemoveStorage("swl_pin");
+      if (clearAllLocal) resetLocalAccountState(true);
+      if (typeof updateAuthUI === "function") updateAuthUI();
+    }
+    function handleAuthExpired(reason = "Session expired. Please sign in again.", failedToken) {
+      if (failedToken !== undefined && authToken && failedToken !== authToken) return;
+      const hadToken = !!authToken || !!safeGetStorage("c7_token", "");
+      if (!hadToken) return;
+      clearSessionState(false);
+      const now = Date.now();
+      if (now - _authExpiredToastAt > 4000) {
+        _authExpiredToastAt = now;
+        c7Toast(reason, "err", "Sign in", () => openAuthModal(), 5000);
+      }
+    }
+    window.addEventListener("storage", ev => {
+      if (ev.key === "c7_token") {
+        const nextTok = safeGetStorage("c7_token", "");
+        if (!nextTok) {
+          if (authToken) clearSessionState(false);
+        } else if (nextTok !== authToken) {
+          const nextUid = _tokenUid(nextTok);
+          const curUid = _tokenUid(authToken) || safeGetStorage("c7_owner_uid", "") || (currentUser && currentUser.id != null ? String(currentUser.id) : "");
+          const accountChanged = !curUid || !nextUid || String(nextUid) !== String(curUid);
+          if (accountChanged) {
+            if (typeof abortActiveStream === "function") abortActiveStream(true);
+            if (typeof _cloudSyncTimer !== "undefined" && _cloudSyncTimer) clearTimeout(_cloudSyncTimer);
+            _sessionGhToken = "";
+            resetLocalAccountState(true);
+            if (nextUid) safeSetStorage("c7_owner_uid", nextUid);
+            const storedUser = safeJsonStorage("c7_user", null);
+            currentUser = (storedUser && nextUid && String(storedUser.id) === String(nextUid)) ? storedUser : null;
+          }
+          authToken = nextTok;
+          if (typeof updateAuthUI === "function") updateAuthUI();
+          if (accountChanged && typeof refreshSession === "function") {
+            refreshSession().then(() => {
+              if (authToken === nextTok && typeof pullCloudThreads === "function") pullCloudThreads(false);
+            });
+          }
+        }
+      }
+    });
+    let _quotaWarned = false;
+    function _persistHistorySafe(list) {
+      const trimmed = (Array.isArray(list) ? list : []).slice(-40);
+      if (safeSetStorage("c7_history", JSON.stringify(trimmed))) return true;
+      const stripped = trimmed.map(m => {
+        if (m && m.image) return { role: m.role, content: m.content };
+        return m;
+      });
+      const ok = safeSetStorage("c7_history", JSON.stringify(stripped));
+      if (!_quotaWarned) {
+        _quotaWarned = true;
+        c7Toast(
+          ok ? "Storage tight — saved chat text without older images." : "Storage full — export chats to avoid losing history.",
+          "err",
+          "",
+          null,
+          4000
+        );
+      }
+      return ok;
+    }
+
+    let currentUser = safeJsonStorage("c7_user", null);
+    const _rawHist = safeJsonStorage("c7_history", []);
+    let history = (Array.isArray(_rawHist) ? _rawHist : []).filter(m => m && (m.role === "user" || (m.content && m.content.trim())));
+    const _rawFiles = safeJsonStorage("c7_files", null);
+    let files = (_rawFiles && typeof _rawFiles === "object" && !Array.isArray(_rawFiles))
+      ? _rawFiles
+      : { "main.py": 'print("C7 v2.1 Ready")\n' };
+    const _rawCp = safeJsonStorage("swl_cp", []);
+    let checkpoints = Array.isArray(_rawCp) ? _rawCp : [];
+    let memoryText = safeGetStorage("c7_memory", "");
     let activeFile = Object.keys(files)[0] || "main.py";
-    let modelMode = localStorage.getItem("c7_mode") || "vibe";
+    let modelMode = safeGetStorage("c7_mode", "vibe");
     let autoHeal = true;
     let pendingImageB64 = "";
     let lastBuildReport = null;
+    const C7_RENDER_WINDOW = 40;
+    let _chatExpanded = false;
 
     const chatBox = document.getElementById("chatBox");
     const emptyState = document.getElementById("emptyState");
@@ -1647,19 +1815,34 @@
     }
 
     let _activeStreamCtrl = null;
+    let _streamEpoch = 0;
     let _draftTimer = null;
     const C7_DRAFT_KEY = "c7_draft_v1";
 
+    function abortActiveStream(discard = false) {
+      if (discard) _streamEpoch++;
+      const ctrl = _activeStreamCtrl;
+      if (ctrl) {
+        try { ctrl.abort(); } catch (_) {}
+      }
+      if (discard && ctrl) {
+        _activeStreamCtrl = null;
+        setSendBtnStreaming(false);
+      }
+    }
+
+    function _flushDraftNow() {
+      clearTimeout(_draftTimer);
+      _draftTimer = null;
+      const inp = document.getElementById("promptInput");
+      if (!inp) return;
+      if (inp.value) safeSetStorage(C7_DRAFT_KEY, inp.value);
+      else safeRemoveStorage(C7_DRAFT_KEY);
+    }
+
     function saveDraft() {
       clearTimeout(_draftTimer);
-      _draftTimer = setTimeout(() => {
-        const inp = document.getElementById("promptInput");
-        if (!inp) return;
-        try {
-          if (inp.value) localStorage.setItem(C7_DRAFT_KEY, inp.value);
-          else localStorage.removeItem(C7_DRAFT_KEY);
-        } catch (_) {}
-      }, 200);
+      _draftTimer = setTimeout(_flushDraftNow, 200);
     }
 
     function restoreDraft() {
@@ -2013,6 +2196,10 @@
       window.addEventListener("resize", updateModeGlide);
       window.addEventListener("online", () => { updateOnlineState(); c7Toast("Back online.", "ok"); });
       window.addEventListener("offline", updateOnlineState);
+      window.addEventListener("pagehide", _flushDraftNow);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") _flushDraftNow();
+      });
       document.addEventListener("keydown", e => {
         if (e.key === "Escape") {
           document.querySelectorAll(".modal-bg.open").forEach(m => m.classList.remove("open"));
@@ -2051,7 +2238,7 @@
 
     function setMode(m) {
       modelMode = m;
-      localStorage.setItem("c7_mode", m);
+      safeSetStorage("c7_mode", m);
       document.querySelectorAll(".mode-pill").forEach(p => {
         p.classList.toggle("active", p.dataset.mode === m);
       });
@@ -2109,7 +2296,9 @@
         const fd = new FormData();
         fd.append("file", file);
         c7Toast("Inspecting " + file.name + "...");
-        const res = await fetch("/reverse-inspect", { method: "POST", body: fd });
+        const reqToken = authToken;
+        const res = await fetch("/reverse-inspect", { method: "POST", headers: buildAuthHeaders(false), body: fd });
+        if (res.status === 401) handleAuthExpired(undefined, reqToken);
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.detail || "Inspect failed (HTTP " + res.status + ")");
         saveCheckpoint("Inspected " + file.name);
@@ -2218,9 +2407,16 @@
     }
     function copyCode(btn) {
       const pre = btn.closest(".code-wrap").querySelector(".code-pre");
-      navigator.clipboard.writeText(pre.textContent);
-      btn.textContent = "Copied";
-      setTimeout(() => btn.textContent = "Copy", 1400);
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        c7Toast("Copy unavailable on this browser.", "err");
+        return;
+      }
+      navigator.clipboard.writeText(pre.textContent).then(() => {
+        btn.textContent = "Copied";
+        setTimeout(() => btn.textContent = "Copy", 1400);
+      }).catch(() => {
+        c7Toast("Copy failed on this browser.", "err");
+      });
     }
 
     function createUserRow(m, isNew) {
@@ -2228,7 +2424,7 @@
       row.className = "msg-row" + (isNew ? " is-new" : "");
       const b = document.createElement("div");
       b.className = "msg-user";
-      if (m.image) {
+      if (typeof m.image === "string" && m.image.startsWith("data:image/")) {
         const im = document.createElement("img");
         im.src = m.image;
         im.loading = "lazy";
@@ -2289,10 +2485,7 @@
       const prevImg = lastUser.image || "";
       history.pop();
       renderChat();
-      const inp = document.getElementById("promptInput");
-      inp.value = promptText;
-      if (prevImg) pendingImageB64 = prevImg;
-      sendMessage();
+      sendMessage({ text: promptText, imageB64: prevImg, isRegen: true });
     }
 
     function createAiHeader(statusText, isLive, heartText, opts = {}) {
@@ -2334,8 +2527,19 @@
       }
       emptyState.style.display = "none";
       const frag = document.createDocumentFragment();
+      const startIdx = (!_chatExpanded && history.length > C7_RENDER_WINDOW) ? (history.length - C7_RENDER_WINDOW) : 0;
+      if (startIdx > 0) {
+        const foldBtn = document.createElement("button");
+        foldBtn.type = "button";
+        foldBtn.className = "ws-btn";
+        foldBtn.style.cssText = "align-self:center;margin:4px auto 8px;font-size:12px;";
+        foldBtn.textContent = `Show earlier messages (${startIdx} hidden)`;
+        foldBtn.onclick = () => { _chatExpanded = true; renderChat(); };
+        frag.appendChild(foldBtn);
+      }
       let hasMath = false;
-      history.forEach((m, idx) => {
+      for (let idx = startIdx; idx < history.length; idx++) {
+        const m = history[idx];
         if (m.role === "user") {
           frag.appendChild(createUserRow(m, false));
         } else {
@@ -2352,7 +2556,7 @@
           row.appendChild(ai);
           frag.appendChild(row);
         }
-      });
+      }
       chatBox.innerHTML = "";
       chatBox.appendChild(frag);
       if (hasMath) renderMathNow(chatBox);
@@ -2426,8 +2630,15 @@ window.addEventListener("error", function(e) {
         prevBtn.className = "ws-btn primary";
         prevBtn.textContent = "▶ Preview";
         prevBtn.onclick = () => {
-          const decoded = decodeURIComponent(escape(atob(item.b64)));
-          openLivePreview(decoded, prevBtn);
+          try {
+            const bin = atob(item.b64 || "");
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const decoded = new TextDecoder("utf-8").decode(bytes);
+            openLivePreview(decoded, prevBtn);
+          } catch (_) {
+            c7Toast("Could not decode HTML preview.", "err");
+          }
         };
         actions.appendChild(prevBtn);
       }
@@ -2462,12 +2673,8 @@ window.addEventListener("error", function(e) {
           `<button type="button" class="copy-btn" style="background:var(--gemini-blue);color:var(--accent-fg);border:none;">↻ Continue Building</button>` +
         `</div>`;
       div.querySelector("button").onclick = () => {
-        const inp = document.getElementById("promptInput") || document.querySelector("textarea");
-        if (inp) {
-          inp.value = "Continue and output all remaining files directly without long reasoning.";
-          const sendBtn = document.getElementById("sendBtn") || document.querySelector("button[type='submit']");
-          if (sendBtn) sendBtn.click();
-        }
+        if (_activeStreamCtrl) return;
+        sendMessage({ text: "Continue and output all remaining files directly without long reasoning." });
       };
       container.appendChild(div);
     }
@@ -2519,21 +2726,28 @@ window.addEventListener("error", function(e) {
       container.appendChild(div);
     }
 
-    async function sendMessage() {
+    async function sendMessage(overrideOpts) {
       if (_activeStreamCtrl) return;
       const inp = document.getElementById("promptInput");
-      const text = inp.value.trim();
-      if (!text && !pendingImageB64) return;
+      const isOverride = !!(overrideOpts && typeof overrideOpts === "object");
+      const text = (isOverride ? String(overrideOpts.text || "") : (inp ? inp.value : "")).trim();
+      const imgToSend = isOverride ? String(overrideOpts.imageB64 || "") : pendingImageB64;
+      if (!text && !imgToSend) return;
 
       const userMsg = { role: "user", content: text || "Analyze this image." };
-      if (pendingImageB64) userMsg.image = pendingImageB64;
+      if (imgToSend) userMsg.image = imgToSend;
       history.push(userMsg);
 
-      const imgToSend = pendingImageB64;
-      inp.value = "";
-      inp.style.height = "auto";
-      try { localStorage.removeItem(C7_DRAFT_KEY); } catch (_) {}
-      clearImage();
+      if (!isOverride) {
+        inp.value = "";
+        inp.style.height = "auto";
+        clearTimeout(_draftTimer);
+        safeRemoveStorage(C7_DRAFT_KEY);
+        clearImage();
+      }
+
+      // Remove stale Regenerate buttons from previous turns
+      chatBox.querySelectorAll("[title='Regenerate']").forEach(btn => btn.remove());
 
       // Optimistic UI: append only the new user row without wiping existing history DOM
       emptyState.style.display = "none";
@@ -2542,6 +2756,8 @@ window.addEventListener("error", function(e) {
       document.getElementById("msgCountBadge").textContent = history.length;
       chatBox.appendChild(createUserRow(userMsg, true));
 
+      const streamGen = ++_streamEpoch;
+      const isStale = () => streamGen !== _streamEpoch;
       const streamCtrl = new AbortController();
       _activeStreamCtrl = streamCtrl;
       setSendBtnStreaming(true);
@@ -2575,14 +2791,34 @@ window.addEventListener("error", function(e) {
       const thinkEl = thinkWrap.querySelector(".think-box");
 
       let _lastStreamRender = 0;
+      let _lastRenderedAnswerLen = -1;
       let _trailingTimer = null;
+      let _coldStartTimer = null;
+      let _readTimeoutTimer = null;
       let _didHandoff = false;
+      let _timedOut = false;
+      let _streamReader = null;
       let fullThink = "";
       let hadError = false;
       let wasAborted = false;
       let renderScheduled = false;
       let dirtyAnswer = false;
       let dirtyThink = false;
+
+      function armIdleTimeout(ms = 45000) {
+        clearTimeout(_readTimeoutTimer);
+        _readTimeoutTimer = setTimeout(() => {
+          _timedOut = true;
+          try { streamCtrl.abort(); } catch (_) {}
+        }, ms);
+      }
+
+      function revealRegenBtn() {
+        const hdrRight = aiDiv.querySelector(".ai-hdr-right");
+        if (hdrRight && !hdrRight.querySelector("[title='Regenerate']")) {
+          hdrRight.insertBefore(createRegenBtn(), heartBtn);
+        }
+      }
 
       function clearSkeletonHandoff() {
         if (_didHandoff) return;
@@ -2592,14 +2828,16 @@ window.addEventListener("error", function(e) {
       }
 
       function renderAnswerPreservingCodeScroll(forceNow) {
+        if (isStale()) return;
         if (!forceNow) {
           const nowTs = performance.now();
-          const wait = 65 - (nowTs - _lastStreamRender);
+          const minInterval = fullAnswer.length > 16000 ? 220 : (fullAnswer.length > 6000 ? 120 : 65);
+          const wait = minInterval - (nowTs - _lastStreamRender);
           if (wait > 0) {
             if (!_trailingTimer) {
               _trailingTimer = setTimeout(() => {
                 _trailingTimer = null;
-                if (dirtyAnswer || fullAnswer) {
+                if (!isStale() && (dirtyAnswer || fullAnswer)) {
                   dirtyAnswer = false;
                   renderAnswerPreservingCodeScroll(true);
                 }
@@ -2613,6 +2851,7 @@ window.addEventListener("error", function(e) {
         const prevPres = bodyEl.querySelectorAll(".code-pre");
         const scrollOffsets = prevPres.length ? Array.from(prevPres, p => p.scrollLeft) : null;
         bodyEl.innerHTML = formatMarkdown(fullAnswer);
+        _lastRenderedAnswerLen = fullAnswer.length;
         if (scrollOffsets) {
           const nextPres = bodyEl.querySelectorAll(".code-pre");
           for (let i = 0; i < scrollOffsets.length && i < nextPres.length; i++) {
@@ -2624,6 +2863,7 @@ window.addEventListener("error", function(e) {
 
       function flushStreamFrame(forceNow) {
         renderScheduled = false;
+        if (isStale()) return;
         const hadThink = dirtyThink;
         if (dirtyThink) {
           dirtyThink = false;
@@ -2640,16 +2880,61 @@ window.addEventListener("error", function(e) {
       }
 
       function scheduleRender() {
-        if (!renderScheduled) {
+        if (!renderScheduled && !isStale()) {
           renderScheduled = true;
           requestAnimationFrame(() => flushStreamFrame(false));
         }
       }
 
-      try {
-        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+      function handleStreamEvent(evt) {
+        if (!evt || isStale()) return;
+        if (evt.type === "status") {
+          statusEl.textContent = evt.text;
+        } else if (evt.type === "thinking") {
+          fullThink += evt.text;
+          dirtyThink = true;
+          scheduleRender();
+        } else if (evt.type === "answer") {
+          fullAnswer += evt.text;
+          dirtyAnswer = true;
+          scheduleRender();
+        } else if (evt.type === "artifact") {
+          flushStreamFrame(true);
+          appendArtifactCard(aiDiv, evt);
+          if (!_chatUserScrolledUp) scrollChatInstant();
+        } else if (evt.type === "exec") {
+          flushStreamFrame(true);
+          appendExecCard(aiDiv, evt);
+          if (!_chatUserScrolledUp) scrollChatInstant();
+        } else if (evt.type === "verification") {
+          flushStreamFrame(true);
+          appendVerificationCard(aiDiv, evt);
+          if (!_chatUserScrolledUp) scrollChatInstant();
+        } else if (evt.type === "stream_incomplete") {
+          flushStreamFrame(true);
+          appendIncompleteCard(aiDiv, evt.message);
+          if (!_chatUserScrolledUp) scrollChatInstant();
+        } else if (evt.type === "error") {
+          hadError = true;
+          flushStreamFrame(true);
+          if (_lastRenderedAnswerLen !== fullAnswer.length && fullAnswer.trim()) {
+            renderAnswerPreservingCodeScroll(true);
+          }
+          clearSkeletonHandoff();
+          bodyEl.innerHTML += `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">${escSafe(evt.text)}</p>`;
+        }
+      }
 
+      _coldStartTimer = setTimeout(() => {
+        if (!isStale() && !fullAnswer && !fullThink && statusEl.textContent === "Thinking...") {
+          statusEl.textContent = "Waking server...";
+        }
+      }, 6000);
+      armIdleTimeout(45000);
+
+      try {
+        const reqToken = authToken;
+        const hdrs = buildAuthHeaders(true);
         const apiMessages = history.slice(-14).map(m => ({ role: m.role, content: m.content }));
         const res = await fetch("/chat", {
           method: "POST",
@@ -2664,18 +2949,29 @@ window.addEventListener("error", function(e) {
             model_mode: modelMode
           })
         });
+        clearTimeout(_coldStartTimer);
+        if (isStale()) return;
 
         if (!res.ok) {
-          const err = await res.json().catch(() => ({ detail: "Request failed" }));
+          if (res.status === 401) handleAuthExpired(undefined, reqToken);
+          const err = await res.json().catch(() => ({ detail: "Request failed (HTTP " + res.status + ")" }));
           throw new Error(err.detail || "HTTP " + res.status);
         }
+        if (!res.body || typeof res.body.getReader !== "function") {
+          throw new Error("Streaming unsupported in this browser.");
+        }
 
-        const reader = res.body.getReader();
+        _streamReader = res.body.getReader();
         const decoder = new TextDecoder();
         let buf = "";
 
         while (true) {
-          const { done, value } = await reader.read();
+          armIdleTimeout(45000);
+          const { done, value } = await _streamReader.read();
+          if (isStale()) {
+            _streamReader.cancel().catch(() => {});
+            return;
+          }
           if (done) break;
           buf += decoder.decode(value, { stream: true });
           const lines = buf.split("\n");
@@ -2685,46 +2981,26 @@ window.addEventListener("error", function(e) {
             if (!line.trim()) continue;
             let evt;
             try { evt = JSON.parse(line); } catch (_) { continue; }
-            if (evt.type === "status") {
-              statusEl.textContent = evt.text;
-            } else if (evt.type === "thinking") {
-              fullThink += evt.text;
-              dirtyThink = true;
-              scheduleRender();
-            } else if (evt.type === "answer") {
-              fullAnswer += evt.text;
-              dirtyAnswer = true;
-              scheduleRender();
-            } else if (evt.type === "artifact") {
-              flushStreamFrame(true);
-              appendArtifactCard(aiDiv, evt);
-              if (!_chatUserScrolledUp) scrollChatInstant();
-            } else if (evt.type === "exec") {
-              flushStreamFrame(true);
-              appendExecCard(aiDiv, evt);
-              if (!_chatUserScrolledUp) scrollChatInstant();
-            } else if (evt.type === "verification") {
-              flushStreamFrame(true);
-              appendVerificationCard(aiDiv, evt);
-              if (!_chatUserScrolledUp) scrollChatInstant();
-            } else if (evt.type === "stream_incomplete") {
-              flushStreamFrame(true);
-              appendIncompleteCard(aiDiv, evt.message);
-              if (!_chatUserScrolledUp) scrollChatInstant();
-            } else if (evt.type === "error") {
-              hadError = true;
-              flushStreamFrame(true);
-              clearSkeletonHandoff();
-              bodyEl.innerHTML += `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">${escSafe(evt.text)}</p>`;
-            }
+            handleStreamEvent(evt);
           }
         }
+        clearTimeout(_readTimeoutTimer);
+        buf += decoder.decode();
+        if (buf.trim()) {
+          let tailEvt = null;
+          try { tailEvt = JSON.parse(buf); } catch (_) {}
+          if (tailEvt) handleStreamEvent(tailEvt);
+        }
 
+        if (isStale()) return;
         clearTimeout(_trailingTimer);
         flushStreamFrame(true);
         if (fullAnswer.trim()) {
           clearSkeletonHandoff();
-          bodyEl.innerHTML = formatMarkdown(fullAnswer);
+          if (!hadError && _lastRenderedAnswerLen !== fullAnswer.length) {
+            bodyEl.innerHTML = formatMarkdown(fullAnswer);
+            _lastRenderedAnswerLen = fullAnswer.length;
+          }
           if (fullAnswer.includes("$") && typeof renderMathNow === "function") renderMathNow(bodyEl);
           if (copyBtnEl) copyBtnEl.style.visibility = "visible";
           if (heartBtn) {
@@ -2735,54 +3011,87 @@ window.addEventListener("error", function(e) {
               heartBtn.setAttribute("aria-pressed", "true");
             }
           }
-          const hdrRight = aiDiv.querySelector(".ai-hdr-right");
-          if (hdrRight && !hdrRight.querySelector("[title='Regenerate']")) {
-            hdrRight.insertBefore(createRegenBtn(), heartBtn);
-          }
+          revealRegenBtn();
+        } else if (!hadError) {
+          clearSkeletonHandoff();
+          bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">Stream closed with 0 tokens. Check Render deploy status or API keys.</p>`;
+          revealRegenBtn();
+          statusEl.textContent = "No response";
+        } else {
+          revealRegenBtn();
+          statusEl.textContent = "Error";
         }
         parseAndApplyFiles(fullAnswer, true);
         if (fullAnswer.trim()) {
           history.push({ role: "assistant", content: fullAnswer });
-        } else if (!hadError) {
-          clearSkeletonHandoff();
-          bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12px;">Stream closed with 0 tokens. Check Render deploy status or API keys.</p>`;
         }
-        try { localStorage.setItem("c7_history", JSON.stringify(history.slice(-40))); } catch (_) {}
+        _persistHistorySafe(history);
         if (typeof saveActiveThread === "function") saveActiveThread();
         document.getElementById("msgCountBadge").textContent = history.length;
         if (authToken) syncAccountNow(true);
       } catch (err) {
+        clearTimeout(_coldStartTimer);
+        clearTimeout(_readTimeoutTimer);
         clearTimeout(_trailingTimer);
+        if (_streamReader) _streamReader.cancel().catch(() => {});
+        if (isStale()) return;
         clearSkeletonHandoff();
-        if (err && err.name === "AbortError") {
+        if (err && err.name === "AbortError" && !_timedOut) {
           wasAborted = true;
           statusEl.textContent = "Stopped";
           if (fullAnswer.trim()) {
-            bodyEl.innerHTML = formatMarkdown(fullAnswer);
+            if (_lastRenderedAnswerLen !== fullAnswer.length) {
+              bodyEl.innerHTML = formatMarkdown(fullAnswer);
+            }
             if (copyBtnEl) copyBtnEl.style.visibility = "visible";
+            revealRegenBtn();
             history.push({ role: "assistant", content: fullAnswer });
-            try { localStorage.setItem("c7_history", JSON.stringify(history.slice(-40))); } catch (_) {}
+            _persistHistorySafe(history);
             if (typeof saveActiveThread === "function") saveActiveThread();
           } else {
             bodyEl.innerHTML = `<p style="color:var(--muted); font-family:var(--mono); font-size:12px;">Generation stopped.</p>`;
+            revealRegenBtn();
           }
         } else {
-          bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12.5px;">${escSafe(err && err.message ? err.message : "Network error")}</p>`;
+          const errMsg = _timedOut
+            ? "Connection stalled. Tap Regenerate to retry."
+            : (err && err.message ? err.message : "Network error");
+          statusEl.textContent = _timedOut ? "Timed out" : "Error";
+          if (fullAnswer.trim()) {
+            if (_lastRenderedAnswerLen !== fullAnswer.length) {
+              bodyEl.innerHTML = formatMarkdown(fullAnswer);
+            }
+            bodyEl.innerHTML += `<p style="color:var(--red); font-family:var(--mono); font-size:12px; margin-top:8px;">Stream interrupted: ${escSafe(errMsg)}</p>`;
+            if (copyBtnEl) copyBtnEl.style.visibility = "visible";
+            history.push({ role: "assistant", content: fullAnswer });
+            _persistHistorySafe(history);
+            if (typeof saveActiveThread === "function") saveActiveThread();
+          } else {
+            bodyEl.innerHTML = `<p style="color:var(--red); font-family:var(--mono); font-size:12.5px;">${escSafe(errMsg)}</p>`;
+          }
+          revealRegenBtn();
         }
       } finally {
+        clearTimeout(_coldStartTimer);
+        clearTimeout(_readTimeoutTimer);
         clearTimeout(_trailingTimer);
-        _activeStreamCtrl = null;
+        _streamReader = null;
+        if (_activeStreamCtrl === streamCtrl) {
+          _activeStreamCtrl = null;
+          setSendBtnStreaming(false);
+        }
         orbEl.classList.remove("live");
         statusEl.classList.remove("streaming");
         if (wasAborted) statusEl.textContent = "Stopped";
-        setSendBtnStreaming(false);
       }
     }
 
     function newChat(skipConfirm) {
       if (!skipConfirm && !confirm("Clear current chat thread?")) return;
+      abortActiveStream(true);
+      _chatExpanded = false;
       history = [];
-      localStorage.setItem("c7_history", "[]");
+      safeSetStorage("c7_history", "[]");
       renderChat();
       if (typeof saveActiveThread === "function") saveActiveThread();
       toggleDrawer(false);
@@ -2796,12 +3105,19 @@ window.addEventListener("error", function(e) {
         snapshot: JSON.stringify(files)
       });
       if (checkpoints.length > 15) checkpoints.shift();
-      localStorage.setItem("swl_cp", JSON.stringify(checkpoints));
+      if (!safeSetStorage("swl_cp", JSON.stringify(checkpoints))) {
+        checkpoints = checkpoints.slice(-5);
+        safeSetStorage("swl_cp", JSON.stringify(checkpoints));
+      }
     }
 
     function normalizeCheckpoint(item) {
-      if (typeof item === "string") return { ts: "Saved", label: "Checkpoint", files: JSON.parse(item) };
-      return { ts: item.ts || "Saved", label: item.label || "Snapshot", files: JSON.parse(item.snapshot) };
+      try {
+        if (typeof item === "string") return { ts: "Saved", label: "Checkpoint", files: JSON.parse(item) };
+        return { ts: item.ts || "Saved", label: item.label || "Snapshot", files: JSON.parse(item.snapshot) };
+      } catch (_) {
+        return { ts: "Saved", label: "Corrupt snapshot", files: {} };
+      }
     }
 
     function syncFiles() {
@@ -2929,10 +3245,10 @@ window.addEventListener("error", function(e) {
       const runTask = async () => {
         terminal.style.color = "#8ab4f8";
         terminal.textContent = "$ Building & testing " + activeFile + " in isolated sandbox...";
-        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
-        const res = await fetch("/run", { method: "POST", headers: hdrs, body: JSON.stringify({ filename: activeFile, files }) });
-        const data = await res.json();
+        const reqToken = authToken;
+        const res = await fetch("/run", { method: "POST", headers: buildAuthHeaders(true), body: JSON.stringify({ filename: activeFile, files }) });
+        if (res.status === 401) handleAuthExpired(undefined, reqToken);
+        const data = await res.json().catch(() => ({ detail: "Server busy or restarting (HTTP " + res.status + ")" }));
         if (!res.ok) {
           terminal.style.color = "#f87171";
           terminal.textContent = "Error: " + (data.detail || "Build failed");
@@ -3025,7 +3341,7 @@ window.addEventListener("error", function(e) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ base_files: norm.files, current_files: files })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({ detail: "Server busy (HTTP " + res.status + ")" }));
         if (!res.ok) throw new Error(data.detail || "Diff failed");
         title.textContent = "Diff: " + data.changed_files + " file(s) (+" + data.added + " / -" + data.removed + ")";
         if (!data.files || !data.files.length) {
@@ -3068,9 +3384,9 @@ window.addEventListener("error", function(e) {
     }
 
     function openGitSyncModal(triggerEl) {
-      document.getElementById("ghRepoInput").value = localStorage.getItem("c7_gh_repo") || "";
-      document.getElementById("ghBranchInput").value = localStorage.getItem("c7_gh_branch") || "main";
-      document.getElementById("ghTokenInput").value = localStorage.getItem("c7_gh_token") || "";
+      document.getElementById("ghRepoInput").value = safeGetStorage("c7_gh_repo", "");
+      document.getElementById("ghBranchInput").value = safeGetStorage("c7_gh_branch", "main") || "main";
+      document.getElementById("ghTokenInput").value = _sessionGhToken;
       document.getElementById("ghSyncStatus").textContent = "";
       const gm = document.getElementById("gitSyncModal");
       applyOriginFromTrigger(gm, ".modal-box", triggerEl);
@@ -3084,16 +3400,18 @@ window.addEventListener("error", function(e) {
       const st = document.getElementById("ghSyncStatus");
       if (!repo) { st.textContent = "Enter owner/repo first."; return; }
       return runBtnProgress(btn, async () => {
-        localStorage.setItem("c7_gh_repo", repo);
-        localStorage.setItem("c7_gh_branch", branch);
-        if (token) localStorage.setItem("c7_gh_token", token);
+        safeSetStorage("c7_gh_repo", repo);
+        safeSetStorage("c7_gh_branch", branch);
+        if (token) _sessionGhToken = token;
         st.textContent = "Pulling " + repo + "@" + branch + "...";
+        const reqToken = authToken;
         const res = await fetch("/github/pull", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: buildAuthHeaders(true),
           body: JSON.stringify({ repo, branch, token })
         });
-        const data = await res.json();
+        if (res.status === 401) handleAuthExpired(undefined, reqToken);
+        const data = await res.json().catch(() => ({ detail: "Server busy (HTTP " + res.status + ")" }));
         if (!res.ok) { st.textContent = "Pull failed: " + (data.detail || res.status); return false; }
         saveCheckpoint("Before GitHub pull");
         files = data.files;
@@ -3113,18 +3431,18 @@ window.addEventListener("error", function(e) {
       const st = document.getElementById("ghSyncStatus");
       if (!repo || !token) { st.textContent = "Repo and GitHub Token are required."; return; }
       return runBtnProgress(btn, async () => {
-        localStorage.setItem("c7_gh_repo", repo);
-        localStorage.setItem("c7_gh_branch", branch);
-        localStorage.setItem("c7_gh_token", token);
+        safeSetStorage("c7_gh_repo", repo);
+        safeSetStorage("c7_gh_branch", branch);
+        _sessionGhToken = token;
         st.textContent = "Pushing " + Object.keys(files).length + " files...";
-        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+        const reqToken = authToken;
         const res = await fetch("/github/push", {
           method: "POST",
-          headers: hdrs,
+          headers: buildAuthHeaders(true),
           body: JSON.stringify({ repo, branch, token, commit_message, files })
         });
-        const data = await res.json();
+        if (res.status === 401) handleAuthExpired(undefined, reqToken);
+        const data = await res.json().catch(() => ({ detail: "Server busy (HTTP " + res.status + ")" }));
         if (!res.ok) { st.textContent = "Push failed: " + (data.detail || res.status); return false; }
         saveCheckpoint("Pushed " + data.commit_sha);
         st.textContent = "Pushed " + data.files_pushed + " files -> " + data.commit_sha;
@@ -3137,9 +3455,19 @@ window.addEventListener("error", function(e) {
       const box = document.getElementById("nodesList");
       box.innerHTML = createSkeletonHTML(["w-72", "w-48"]);
       try {
-        const res = await fetch("/nodes");
+        const reqToken = authToken;
+        const res = await fetch("/nodes", { headers: buildAuthHeaders(false) });
+        if (res.status === 401) {
+          handleAuthExpired(undefined, reqToken);
+          box.textContent = "Owner sign-in required to view registered hardware nodes.";
+          return;
+        }
+        if (res.status === 403) {
+          box.textContent = "Owner sign-in required to view registered hardware nodes.";
+          return;
+        }
         if (!res.ok) throw new Error("HTTP " + res.status);
-        const data = await res.json();
+        const data = await res.json().catch(() => ({ nodes: {} }));
         const entries = Object.entries(data.nodes || {});
         if (!entries.length) {
           box.textContent = "No hardware nodes registered yet.";
@@ -3168,18 +3496,19 @@ window.addEventListener("error", function(e) {
 
     async function registerNode() {
       try {
-        const hdrs = { "Content-Type": "application/json", "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
+        const reqToken = authToken;
         const res = await fetch("/nodes/register", {
           method: "POST",
-          headers: hdrs,
+          headers: buildAuthHeaders(true),
           body: JSON.stringify({
             name: document.getElementById("nodeName").value,
             ip_url: document.getElementById("nodeUrl").value,
             device_type: document.getElementById("nodeType").value
           })
         });
-        if (!res.ok) return c7Toast("Owner sign-in required.", "err");
+        if (res.status === 401) { handleAuthExpired(undefined, reqToken); return; }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return c7Toast(data.detail || (res.status === 403 ? "Owner sign-in required." : "Node error (HTTP " + res.status + ")"), "err");
         c7Toast("Hardware node registered.", "ok");
         loadNodes();
       } catch (err) {
@@ -3189,10 +3518,11 @@ window.addEventListener("error", function(e) {
 
     async function removeNode(name) {
       try {
-        const hdrs = { "X-App-Pin": localStorage.getItem("swl_pin") || "guest" };
-        if (authToken) hdrs["Authorization"] = "Bearer " + authToken;
-        const res = await fetch("/nodes/" + encodeURIComponent(name), { method: "DELETE", headers: hdrs });
-        if (!res.ok) return c7Toast("Owner sign-in required.", "err");
+        const reqToken = authToken;
+        const res = await fetch("/nodes/" + encodeURIComponent(name), { method: "DELETE", headers: buildAuthHeaders(false) });
+        if (res.status === 401) { handleAuthExpired(undefined, reqToken); return; }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return c7Toast(data.detail || (res.status === 403 ? "Owner sign-in required." : "Remove failed (HTTP " + res.status + ")"), "err");
         loadNodes();
       } catch (err) {
         c7Toast("Remove failed: " + err.message, "err");
@@ -3201,7 +3531,7 @@ window.addEventListener("error", function(e) {
 
     function saveMemory() {
       memoryText = document.getElementById("memoryInput").value;
-      localStorage.setItem("c7_memory", memoryText);
+      safeSetStorage("c7_memory", memoryText);
       if (authToken) syncAccountNow(true);
       c7Toast("Context saved.", "ok");
     }
@@ -3244,7 +3574,7 @@ window.addEventListener("error", function(e) {
             name: document.getElementById("authName").value
           })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({ detail: "Server busy (HTTP " + res.status + ")" }));
         st.textContent = res.ok ? data.message : (data.detail || "Failed to send OTP.");
         return res.ok;
       }, { loadingText: "Sending...", okText: "✓ Sent", errText: "! Failed" });
@@ -3263,52 +3593,112 @@ window.addEventListener("error", function(e) {
             name: document.getElementById("authName").value
           })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({ detail: "Server busy (HTTP " + res.status + ")" }));
         if (!res.ok) { st.textContent = data.detail || "Verification failed."; return false; }
-        authToken = data.token;
+        const prevOwnerUid = safeGetStorage("c7_owner_uid", "") || (currentUser && currentUser.id != null ? String(currentUser.id) : "");
+        const nextOwnerUid = data.user && data.user.id != null ? String(data.user.id) : "";
+        const isSameAccount = !!prevOwnerUid && !!nextOwnerUid && nextOwnerUid === prevOwnerUid;
+        const sync = data.sync || {};
+        if (!isSameAccount) {
+          clearSessionState(true);
+          history = Array.isArray(sync.history) ? sync.history : [];
+          files = (sync.files && typeof sync.files === "object" && Object.keys(sync.files).length)
+            ? sync.files
+            : { "main.py": 'print("C7 v2.1 Ready")\n' };
+          memoryText = typeof sync.memory === "string" ? sync.memory : "";
+        } else {
+          if (typeof abortActiveStream === "function") abortActiveStream(true);
+          if (typeof _cloudSyncTimer !== "undefined" && _cloudSyncTimer) clearTimeout(_cloudSyncTimer);
+          if (!history.length && Array.isArray(sync.history) && sync.history.length) history = sync.history;
+          const fileKeys = Object.keys(files || {});
+          const onlyStarterFile = fileKeys.length === 0 || (fileKeys.length === 1 && fileKeys[0] === "main.py" && files["main.py"] === 'print("C7 v2.1 Ready")\n');
+          if (onlyStarterFile && sync.files && typeof sync.files === "object" && Object.keys(sync.files).length) {
+            files = sync.files;
+          }
+          if (!memoryText && typeof sync.memory === "string" && sync.memory) memoryText = sync.memory;
+        }
+        const verifiedTok = data.token;
+        authToken = verifiedTok;
         currentUser = data.user;
-        localStorage.setItem("c7_token", authToken);
-        localStorage.setItem("c7_user", JSON.stringify(currentUser));
-        if (data.sync) {
-          if (data.sync.history && data.sync.history.length) history = data.sync.history;
-          if (data.sync.files && Object.keys(data.sync.files).length) files = data.sync.files;
-          if (data.sync.memory) memoryText = data.sync.memory;
-          localStorage.setItem("c7_history", JSON.stringify(history));
-          syncFiles();
-          document.getElementById("memoryInput").value = memoryText;
+        safeSetStorage("c7_token", authToken);
+        safeSetStorage("c7_user", JSON.stringify(currentUser));
+        if (nextOwnerUid) safeSetStorage("c7_owner_uid", nextOwnerUid);
+        activeFile = Object.keys(files)[0] || "main.py";
+        _persistHistorySafe(history);
+        safeSetStorage("c7_memory", memoryText);
+        syncFiles();
+        document.getElementById("memoryInput").value = memoryText;
+        if (typeof _makeThreadId === "function" && typeof c7Threads !== "undefined") {
+          if (!isSameAccount) {
+            const nid = _makeThreadId();
+            c7Threads = [{ id: nid, title: _threadTitleFrom(history), pinned: false, updatedAt: Date.now(), messages: history.slice(-40) }];
+            activeThreadId = nid;
+            if (typeof _origPersistThreads === "function") _origPersistThreads();
+            if (typeof renderThreadList === "function") renderThreadList();
+          } else if (history.length) {
+            let cur = c7Threads.find(t => t.id === activeThreadId);
+            if (!cur) {
+              cur = { id: _makeThreadId(), title: _threadTitleFrom(history), pinned: false, updatedAt: Date.now(), messages: history.slice(-40) };
+              c7Threads.unshift(cur);
+              activeThreadId = cur.id;
+              if (typeof _origPersistThreads === "function") _origPersistThreads();
+            }
+            if (typeof renderThreadList === "function") renderThreadList();
+          }
         }
         updateAuthUI();
         renderChat();
         renderWorkspace();
+        if (typeof pullCloudThreads === "function") {
+          pullCloudThreads(false).then(ok => {
+            if (isSameAccount && ok && authToken === verifiedTok && typeof pushCloudThreads === "function") {
+              pushCloudThreads();
+            }
+          });
+        }
         st.textContent = "Signed in as " + currentUser.name;
         return true;
       }, { loadingText: "Verifying...", okText: "✓ Signed in", errText: "! Invalid" });
     }
 
     async function refreshSession() {
+      const reqToken = authToken;
+      if (!reqToken) return;
       try {
-        const res = await fetch("/auth/me", { headers: { Authorization: "Bearer " + authToken } });
-        if (res.status === 401 || res.status === 404) { signOut(); return; }
+        const res = await fetch("/auth/me", { headers: buildAuthHeaders(false, false) });
+        if (res.status === 401 || res.status === 404) {
+          handleAuthExpired("Session expired. Sign in again to sync.", reqToken);
+          return;
+        }
         if (!res.ok) return;
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
+        if (!data || !data.user || authToken !== reqToken) return;
         currentUser = data.user;
-        localStorage.setItem("c7_user", JSON.stringify(currentUser));
+        safeSetStorage("c7_user", JSON.stringify(currentUser));
+        if (currentUser && currentUser.id != null) safeSetStorage("c7_owner_uid", String(currentUser.id));
         updateAuthUI();
       } catch (_) {}
     }
 
     async function syncAccountNow(silent, btn) {
-      if (!authToken) return;
+      const reqToken = authToken;
+      if (!reqToken) return;
       const task = async () => {
-        const res = await fetch("/auth/sync", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + authToken },
-          body: JSON.stringify({ history, files, memory: memoryText })
-        });
-        if (!silent) {
-          document.getElementById("authStatus").textContent = res.ok ? "Cloud sync complete." : "Sync failed.";
+        try {
+          const res = await fetch("/auth/sync", {
+            method: "POST",
+            headers: buildAuthHeaders(true, false),
+            body: JSON.stringify({ history, files, memory: memoryText })
+          });
+          if (res.status === 401) handleAuthExpired(undefined, reqToken);
+          if (!silent) {
+            document.getElementById("authStatus").textContent = res.ok ? "Cloud sync complete." : "Sync failed.";
+          }
+          return res.ok;
+        } catch (_) {
+          if (!silent) document.getElementById("authStatus").textContent = "Sync failed (offline).";
+          return false;
         }
-        return res.ok;
       };
       if (!silent && btn) {
         return runBtnProgress(btn, task, { loadingText: "Syncing...", okText: "✓ Synced", errText: "! Failed" });
@@ -3317,11 +3707,7 @@ window.addEventListener("error", function(e) {
     }
 
     function signOut() {
-      authToken = "";
-      currentUser = null;
-      localStorage.removeItem("c7_token");
-      localStorage.removeItem("c7_user");
-      updateAuthUI();
+      clearSessionState(true);
     }
 
     initApp();
@@ -3331,12 +3717,14 @@ window.addEventListener("error", function(e) {
       wsVerifyBtn.onclick = () => runBtnProgress(wsVerifyBtn, async () => {
         terminal.style.color = "#8ab4f8";
         terminal.textContent = "$ Running Independent Verification Engine...";
+        const reqToken = authToken;
         const res = await fetch("/verify", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: buildAuthHeaders(true),
           body: JSON.stringify({ files: files || {} })
         });
-        const data = await res.json();
+        if (res.status === 401) handleAuthExpired(undefined, reqToken);
+        const data = await res.json().catch(() => ({ detail: "Server busy (HTTP " + res.status + ")" }));
         if (!res.ok) {
           terminal.style.color = "#f87171";
           terminal.textContent = "Verification error: " + (data.detail || "HTTP " + res.status);
@@ -3360,7 +3748,7 @@ window.addEventListener("error", function(e) {
       const valid = ["hardware", "graphite", "paper"];
       const theme = valid.includes(name) ? name : "hardware";
       document.documentElement.setAttribute("data-theme", theme);
-      localStorage.setItem("c7_theme", theme);
+      safeSetStorage("c7_theme", theme);
       document.querySelectorAll("[data-theme-pick]").forEach(btn => {
         btn.classList.toggle("active", btn.getAttribute("data-theme-pick") === theme);
       });
@@ -3368,7 +3756,7 @@ window.addEventListener("error", function(e) {
       if (typeof updateModeGlide === "function") requestAnimationFrame(updateModeGlide);
     }
     function openSettingsModal(triggerEl) {
-      setC7Theme(localStorage.getItem("c7_theme") || "hardware");
+      setC7Theme(safeGetStorage("c7_theme", "hardware"));
       const m = document.getElementById("settingsModal");
       if (m) {
         applyOriginFromTrigger(m, ".modal-box", triggerEl);
@@ -3376,13 +3764,13 @@ window.addEventListener("error", function(e) {
         bindVelocityTilt(m);
       }
     }
-    setC7Theme(localStorage.getItem("c7_theme") || "hardware");
+    setC7Theme(safeGetStorage("c7_theme", "hardware"));
   </script>
   <script>
     const C7_THREADS_KEY = "c7_threads_v1";
     const C7_ACTIVE_KEY = "c7_active_thread_v1";
     let c7Threads = [];
-    let activeThreadId = localStorage.getItem(C7_ACTIVE_KEY) || "";
+    let activeThreadId = safeGetStorage(C7_ACTIVE_KEY, "");
 
     function _makeThreadId() {
       return "t_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
@@ -3428,7 +3816,7 @@ window.addEventListener("error", function(e) {
       } else if (!c7Threads.some(t => t.id === activeThreadId)) {
         activeThreadId = c7Threads[0].id;
         history = (c7Threads[0].messages || []).slice();
-        localStorage.setItem("c7_history", JSON.stringify(history));
+        _persistHistorySafe(history);
         if (typeof renderChat === "function") renderChat();
       }
       renderThreadList();
@@ -3449,12 +3837,14 @@ window.addEventListener("error", function(e) {
     }
 
     function startNewThread() {
+      abortActiveStream(true);
+      _chatExpanded = false;
       if (history && history.length) saveActiveThread();
       const id = _makeThreadId();
       c7Threads.unshift({ id, title: "New Chat", pinned: false, updatedAt: Date.now(), messages: [] });
       activeThreadId = id;
       history = [];
-      localStorage.setItem("c7_history", "[]");
+      safeSetStorage("c7_history", "[]");
       _persistThreads();
       if (typeof renderChat === "function") renderChat();
       renderThreadList();
@@ -3462,13 +3852,15 @@ window.addEventListener("error", function(e) {
 
     function switchThread(id) {
       if (id === activeThreadId) { toggleDrawer(false); return; }
+      abortActiveStream(true);
+      _chatExpanded = false;
       if (history && history.length) saveActiveThread();
       const target = c7Threads.find(t => t.id === id);
       if (!target) return;
       activeThreadId = target.id;
       history = (target.messages || []).slice();
-      localStorage.setItem("c7_history", JSON.stringify(history));
-      localStorage.setItem(C7_ACTIVE_KEY, activeThreadId);
+      _persistHistorySafe(history);
+      safeSetStorage(C7_ACTIVE_KEY, activeThreadId);
       if (typeof renderChat === "function") renderChat();
       renderThreadList();
       toggleDrawer(false);
@@ -3488,6 +3880,8 @@ window.addEventListener("error", function(e) {
       ev.stopPropagation();
       c7Threads = c7Threads.filter(x => x.id !== id);
       if (activeThreadId === id) {
+        abortActiveStream(true);
+        _chatExpanded = false;
         if (c7Threads.length) {
           activeThreadId = c7Threads[0].id;
           history = (c7Threads[0].messages || []).slice();
@@ -3497,7 +3891,7 @@ window.addEventListener("error", function(e) {
           activeThreadId = nid;
           history = [];
         }
-        localStorage.setItem("c7_history", JSON.stringify(history));
+        _persistHistorySafe(history);
         if (typeof renderChat === "function") renderChat();
       }
       _persistThreads();
@@ -3517,22 +3911,49 @@ window.addEventListener("error", function(e) {
         box.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px;">No matching chats.</div>';
         return;
       }
-      box.innerHTML = items.map(t => {
-        const safeTitle = (t.title || "New Chat").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+      box.innerHTML = "";
+      const frag = document.createDocumentFragment();
+      items.forEach(t => {
+        const tid = String(t.id || "");
+        const item = document.createElement("div");
+        item.className = "thread-item" + (tid === activeThreadId ? " active" : "");
+        item.onclick = () => switchThread(tid);
+
+        const mainEl = document.createElement("div");
+        mainEl.className = "thread-main";
+        const titleEl = document.createElement("div");
+        titleEl.className = "thread-title";
+        titleEl.textContent = t.title || "New Chat";
+        const metaEl = document.createElement("div");
+        metaEl.className = "thread-meta";
         const count = (t.messages || []).length;
-        const activeCls = t.id === activeThreadId ? " active" : "";
-        const pinIcon = t.pinned ? "★" : "☆";
-        return `<div class="thread-item${activeCls}" onclick="switchThread('${t.id}')">
-          <div class="thread-main">
-            <div class="thread-title">${safeTitle}</div>
-            <div class="thread-meta">${count} msg${count === 1 ? "" : "s"}</div>
-          </div>
-          <div class="thread-acts">
-            <button type="button" class="thread-act squash-toggle" title="Pin" onclick="togglePinThread('${t.id}', event)">${pinIcon}</button>
-            <button type="button" class="thread-act" title="Delete" onclick="deleteThread('${t.id}', event)">✕</button>
-          </div>
-        </div>`;
-      }).join("");
+        metaEl.textContent = `${count} msg${count === 1 ? "" : "s"}`;
+        mainEl.appendChild(titleEl);
+        mainEl.appendChild(metaEl);
+
+        const acts = document.createElement("div");
+        acts.className = "thread-acts";
+        const pinBtn = document.createElement("button");
+        pinBtn.type = "button";
+        pinBtn.className = "thread-act squash-toggle";
+        pinBtn.title = "Pin";
+        pinBtn.textContent = t.pinned ? "★" : "☆";
+        pinBtn.onclick = ev => togglePinThread(tid, ev);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "thread-act";
+        delBtn.title = "Delete";
+        delBtn.textContent = "✕";
+        delBtn.onclick = ev => deleteThread(tid, ev);
+
+        acts.appendChild(pinBtn);
+        acts.appendChild(delBtn);
+        item.appendChild(mainEl);
+        item.appendChild(acts);
+        frag.appendChild(item);
+      });
+      box.appendChild(frag);
     }
 
     function exportThreadsJson() {
@@ -3557,7 +3978,12 @@ window.addEventListener("error", function(e) {
           imported.forEach(t => {
             if (t && Array.isArray(t.messages)) {
               const id = existingIds.has(t.id) ? _makeThreadId() : (t.id || _makeThreadId());
-              c7Threads.push({ id, title: t.title || _threadTitleFrom(t.messages), pinned: !!t.pinned, updatedAt: t.updatedAt || Date.now(), messages: t.messages.slice(-40) });
+              const safeMsgs = t.messages.slice(-40).filter(m => m && typeof m === "object").map(m => {
+                const entry = { role: String(m.role || "user"), content: String(m.content || "") };
+                if (typeof m.image === "string" && m.image.startsWith("data:image/")) entry.image = m.image;
+                return entry;
+              });
+              c7Threads.push({ id, title: t.title || _threadTitleFrom(safeMsgs), pinned: !!t.pinned, updatedAt: t.updatedAt || Date.now(), messages: safeMsgs });
             }
           });
           _persistThreads();
@@ -3574,7 +4000,7 @@ window.addEventListener("error", function(e) {
     let _cloudSyncTimer = null;
 
     function _getSyncToken() {
-      return localStorage.getItem("c7_token") || (typeof authToken === "string" ? authToken : "");
+      return typeof authToken === "string" ? authToken : "";
     }
 
     async function pushCloudThreads() {
@@ -3583,12 +4009,10 @@ window.addEventListener("error", function(e) {
       try {
         const res = await fetch("/api/threads/sync", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": "Bearer " + tok,
-          },
+          headers: buildAuthHeaders(true, false),
           body: JSON.stringify({ threads: c7Threads }),
         });
+        if (res.status === 401) handleAuthExpired(undefined, tok);
         return res.ok;
       } catch (_) {
         return false;
@@ -3609,11 +4033,14 @@ window.addEventListener("error", function(e) {
       }
       try {
         const res = await fetch("/api/threads", {
-          headers: { "Authorization": "Bearer " + tok },
+          headers: buildAuthHeaders(false, false),
         });
+        if (res.status === 401) { handleAuthExpired(undefined, tok); return false; }
         if (!res.ok) return false;
-        const data = await res.json();
-        const remote = Array.isArray(data.threads) ? data.threads : [];
+        const data = await res.json().catch(() => null);
+        if (!data || !Array.isArray(data.threads)) return false;
+        if (authToken !== tok) return false;
+        const remote = data.threads;
         const byId = new Map();
         c7Threads.forEach(t => { if (t && t.id) byId.set(t.id, t); });
         let changed = false;
@@ -3628,15 +4055,17 @@ window.addEventListener("error", function(e) {
         if (changed) {
           c7Threads = Array.from(byId.values());
           _origPersistThreads();
-          const cur = c7Threads.find(t => t.id === activeThreadId) || c7Threads[0];
-          if (cur && (!history.length || cur.id === activeThreadId)) {
-            activeThreadId = cur.id;
-            history = (cur.messages || []).slice();
-            localStorage.setItem("c7_history", JSON.stringify(history));
-            if (typeof renderChat === "function") renderChat();
+          if (!_activeStreamCtrl) {
+            const cur = c7Threads.find(t => t.id === activeThreadId) || c7Threads[0];
+            if (cur && (!history.length || cur.id === activeThreadId)) {
+              activeThreadId = cur.id;
+              history = (cur.messages || []).slice();
+              _persistHistorySafe(history);
+              if (typeof renderChat === "function") renderChat();
+            }
           }
           if (typeof renderThreadList === "function") renderThreadList();
-        } else if (c7Threads.length && !remote.length) {
+        } else if (c7Threads.length && !remote.length && !data.degraded) {
           await pushCloudThreads();
         }
         return true;
