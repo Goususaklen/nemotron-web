@@ -720,7 +720,7 @@ class ChatRequest(BaseModel):
     memory: str = ""
     nodes: Dict[str, dict] = {}
     effort: str = "medium"
-    auto_heal: bool = True
+    auto_heal: bool = False
     image_b64: Optional[str] = ""
     model_mode: str = "vibe"
 
@@ -728,6 +728,8 @@ class ChatRequest(BaseModel):
 class RunRequest(BaseModel):
     filename: str
     files: Dict[str, str]
+    confirmed: bool = False
+    timeout_sec: Optional[float] = None
 
 
 class ExportZipRequest(BaseModel):
@@ -855,7 +857,11 @@ def serve_manifest():
 
 @app.get("/sw.js")
 def serve_sw():
-    return FileResponse("sw.js", media_type="application/javascript")
+    return FileResponse(
+        "sw.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/health")
@@ -1175,8 +1181,19 @@ async def auth_sync(
 
 
 # --- WORKSPACE, SANDBOX, GIT & DEVICES ---
-def run_python_sandbox(filename: str, files: Dict[str, str]) -> Tuple[bool, Dict[str, Any]]:
-    res = sandbox_service.execute_build_and_test(filename, files, run_tests=True)
+def run_python_sandbox(
+    filename: str,
+    files: Dict[str, str],
+    confirmed: bool = False,
+    timeout_sec: Optional[float] = None,
+) -> Tuple[bool, Dict[str, Any]]:
+    res = sandbox_service.execute_build_and_test(
+        filename,
+        files,
+        run_tests=True,
+        confirmed=confirmed,
+        timeout_sec=timeout_sec,
+    )
     return bool(res.get("ok")), res
 
 
@@ -1256,7 +1273,9 @@ async def verify_workspace(
         req.original_files,
         req.baseline_test_hash,
     )
-    return json.loads(report.to_json())
+    payload = json.loads(report.to_json())
+    payload["verification"] = report.to_metadata()
+    return payload
 
 
 @app.post("/run")
@@ -1269,7 +1288,14 @@ async def run_code(
     client_ip = _client_ip(request)
     require_signed_in(x_app_pin, authorization, client_ip)
     enforce_rate_limit("sandbox_run:" + client_ip, 20, 60)
-    return await asyncio.to_thread(sandbox_service.execute_build_and_test, req.filename, req.files, True)
+    return await asyncio.to_thread(
+        sandbox_service.execute_build_and_test,
+        req.filename,
+        req.files,
+        True,
+        req.confirmed,
+        req.timeout_sec,
+    )
 
 
 @app.post("/export-zip")
@@ -1558,6 +1584,54 @@ def _provider_cooldown_for_error(exc: Exception) -> int:
     return 120
 
 
+def _infer_provider_name(model_id: str) -> str:
+    low = (model_id or "").strip().lower()
+    if low.startswith("nvidia/") or "nemotron" in low:
+        return "nvidia"
+    if low.startswith("gemini"):
+        return "gemini"
+    if low.startswith(("openai/", "groq/", "qwen/")) or "gpt-oss" in low:
+        return "groq"
+    return "unknown"
+
+
+async def _close_stream_safely(completion: Any, timeout: float = 2.0) -> None:
+    if completion is None or not hasattr(completion, "close"):
+        return
+    try:
+        maybe_coro = completion.close()
+        if asyncio.iscoroutine(maybe_coro):
+            await asyncio.wait_for(maybe_coro, timeout=timeout)
+    except Exception:
+        pass
+
+
+def _format_verification_event(
+    v_report: Any,
+    tampered_flag: bool,
+    blocked_v_edits: List[str],
+    active_provider: str = "",
+    active_model: str = "",
+) -> Dict[str, Any]:
+    extra_notes: List[str] = []
+    if blocked_v_edits and not v_report.tests_tampered:
+        extra_notes.append(f"Blocked verification test edit(s): {', '.join(blocked_v_edits)}")
+    meta = v_report.to_metadata(tampered_override=tampered_flag, extra_notes=extra_notes or None)
+    if blocked_v_edits and not v_report.tests_tampered:
+        base_reason = str(meta.get("reason") or "")
+        meta["reason"] = (base_reason + f" | Blocked verification test edit(s): {', '.join(blocked_v_edits)}").strip(" |")
+    event: Dict[str, Any] = {
+        "type": "verification",
+        **meta,
+        "report_json": v_report.to_json(),
+    }
+    if active_provider:
+        event["provider"] = active_provider
+    if active_model:
+        event["model"] = active_model
+    return event
+
+
 @app.get("/debug/providers")
 def debug_providers(
     request: Request,
@@ -1803,6 +1877,8 @@ async def chat(
             providers = healthy + cooling
             first_tok_timeout = 16.0 if mode in ("think", "builder") else (12.0 if has_image else 7.5)
             chunk_timeout = 35.0 if mode in ("think", "builder") else 20.0
+            active_provider = ""
+            active_model = ""
 
             for round_idx in range(max_rounds):
                 if round_idx > 0:
@@ -1828,11 +1904,20 @@ async def chat(
                 round_answer = ""
                 succeeded = False
                 all_errs = []
+                active_provider = ""
+                active_model = ""
+                failovers = 0
 
                 for p_idx, (p_client, p_model, p_extra, p_tokens) in enumerate(providers):
+                    p_provider = _infer_provider_name(p_model)
                     short_model = p_model.split("/")[-1]
                     prefix = "Switching • " if p_idx > 0 else "Thinking • "
-                    yield json.dumps({"type": "status", "text": f"{prefix}{short_model}"}) + "\n"
+                    yield json.dumps({
+                        "type": "status",
+                        "text": f"{prefix}{short_model}",
+                        "provider": p_provider,
+                        "model": p_model,
+                    }) + "\n"
                     completion = None
                     try:
                         kwargs = dict(
@@ -1844,18 +1929,20 @@ async def chat(
                         )
                         if p_extra:
                             kwargs["extra_body"] = p_extra
+                        ttft_deadline = time.monotonic() + first_tok_timeout
                         completion = await asyncio.wait_for(
                             p_client.chat.completions.create(**kwargs),
-                            timeout=first_tok_timeout,
+                            timeout=max(0.1, ttft_deadline - time.monotonic()),
                         )
                         stream_iter = completion.__aiter__()
                         first_chunk = await asyncio.wait_for(
                             stream_iter.__anext__(),
-                            timeout=first_tok_timeout,
+                            timeout=max(0.1, ttft_deadline - time.monotonic()),
                         )
+                        got_any_token = False
 
                         def _emit_chunk_events(chunk_obj):
-                            nonlocal round_answer
+                            nonlocal round_answer, got_any_token
                             events = []
                             choices = getattr(chunk_obj, "choices", None)
                             if not choices:
@@ -1865,9 +1952,11 @@ async def chat(
                                 return events
                             reasoning = getattr(delta, "reasoning_content", None)
                             if reasoning and mode in ("think", "builder"):
+                                got_any_token = True
                                 events.append(json.dumps({"type": "thinking", "text": str(reasoning)}) + "\n")
                             content = getattr(delta, "content", None)
                             if isinstance(content, str) and content:
+                                got_any_token = True
                                 round_answer += content
                                 events.append(json.dumps({"type": "answer", "text": content}) + "\n")
                             return events
@@ -1875,10 +1964,11 @@ async def chat(
                         for ev in _emit_chunk_events(first_chunk):
                             yield ev
                         while True:
+                            next_timeout = chunk_timeout if got_any_token else max(0.1, ttft_deadline - time.monotonic())
                             try:
                                 chunk = await asyncio.wait_for(
                                     stream_iter.__anext__(),
-                                    timeout=chunk_timeout,
+                                    timeout=next_timeout,
                                 )
                             except StopAsyncIteration:
                                 break
@@ -1902,7 +1992,19 @@ async def chat(
 
                         if not round_answer.strip():
                             raise RuntimeError(f"{p_model} returned empty content")
+                        active_provider = p_provider
+                        active_model = p_model
+                        failovers = p_idx
                         succeeded = True
+                        yield json.dumps({
+                            "type": "meta",
+                            "provider": active_provider,
+                            "model": active_model,
+                            "mode": mode,
+                            "route_reason": route_reason,
+                            "failovers": failovers,
+                            "round": round_idx + 1,
+                        }) + "\n"
                         break
                     except StopAsyncIteration:
                         mark_provider_unhealthy(p_model, 60)
@@ -1918,17 +2020,13 @@ async def chat(
                             yield json.dumps({
                                 "type": "error",
                                 "text": f"Stream interrupted on {short_model}: {safe_err}",
+                                "provider": p_provider,
+                                "model": p_model,
                             }) + "\n"
                             return
                         continue
                     finally:
-                        if completion is not None and hasattr(completion, "close"):
-                            try:
-                                maybe_coro = completion.close()
-                                if asyncio.iscoroutine(maybe_coro):
-                                    await maybe_coro
-                            except Exception:
-                                pass
+                        await _close_stream_safely(completion)
 
                 if not succeeded:
                     yield json.dumps({"type": "error", "text": " | ".join(all_errs) or "All providers failed."}) + "\n"
@@ -1982,18 +2080,26 @@ async def chat(
                 if not target_py:
                     break
 
-                ok, report = await asyncio.to_thread(run_python_sandbox, target_py, workspace)
+                ok, report = await asyncio.to_thread(
+                    run_python_sandbox,
+                    target_py,
+                    workspace,
+                    bool(req.auto_heal),
+                )
                 yield json.dumps({
                     "type": "exec",
                     "file": target_py,
                     "ok": ok,
                     "output": report.get("output", ""),
+                    "output_truncated": bool(report.get("output_truncated")),
                     "build_id": report.get("build_id", ""),
                     "duration_ms": report.get("duration_ms", 0),
                     "dependencies": report.get("dependencies", []),
                     "logs": report.get("logs", []),
                     "tests": report.get("tests", {}),
                     "diagnosis": report.get("diagnosis"),
+                    "provider": active_provider,
+                    "model": active_model,
                 }) + "\n"
 
                 # Independent Verification Engine check (keeps input or first-generated verification tests immutable)
@@ -2006,25 +2112,15 @@ async def chat(
                         pinned_vhash,
                     )
                     tampered_flag = bool(v_report.tests_tampered or blocked_v_edits or _blocked_v)
-                    v_reason = v_report.reason
-                    if blocked_v_edits and not v_report.tests_tampered:
-                        v_reason = (v_reason + f" | Blocked verification test edit(s): {', '.join(blocked_v_edits)}").strip(" |")
-                    v_json = v_report.to_json()
-                    _v_ws["verification_report.json"] = v_json
-                    yield json.dumps({
-                        "type": "verification",
-                        "status": v_report.verification_status,
-                        "passed": v_report.passed,
-                        "failed": v_report.failed,
-                        "skipped": v_report.skipped,
-                        "exit_code": v_report.execution_exit_code,
-                        "execution_time": v_report.execution_time,
-                        "source_hash": v_report.source_hash[:12],
-                        "test_hash": v_report.test_hash[:12],
-                        "tampered": tampered_flag,
-                        "reason": v_reason,
-                        "report_json": v_json,
-                    }) + "\n"
+                    v_event = _format_verification_event(
+                        v_report,
+                        tampered_flag,
+                        blocked_v_edits,
+                        active_provider=active_provider,
+                        active_model=active_model,
+                    )
+                    _v_ws["verification_report.json"] = v_event["report_json"]
+                    yield json.dumps(v_event) + "\n"
 
                 if ok:
                     for art in report.get("artifacts", []):
@@ -2059,10 +2155,15 @@ async def chat(
         if mode == "builder" and _c7_files_emitted == 0 and not has_image:
             _ans_low = locals().get("round_answer", "").lower()
             if "<<<write_file:" in _ans_low or re.search(r"\b(plan|building|i['’]ll create|let me build|files?:)\b", _ans_low):
-                yield json.dumps({
+                inc_ev = {
                     "type": "stream_incomplete",
                     "message": "C7 paused after planning before writing the files.",
-                }) + "\n"
+                }
+                if active_provider:
+                    inc_ev["provider"] = active_provider
+                if active_model:
+                    inc_ev["model"] = active_model
+                yield json.dumps(inc_ev) + "\n"
 
     return StreamingResponse(
         generate(),

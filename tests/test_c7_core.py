@@ -114,7 +114,7 @@ class TestC7SandboxIsolation(unittest.TestCase):
                 "        self.assertEqual(add(2, 3), 5)\n"
             ),
         }
-        res = sandbox_service.execute_build_and_test("calc.py", files, run_tests=True)
+        res = sandbox_service.execute_build_and_test("calc.py", files, run_tests=True, confirmed=True)
         self.assertTrue(res["ok"], res)
         self.assertEqual(res["tests"]["passed"], 1)
         self.assertEqual(res["tests"]["failed"], 0)
@@ -123,7 +123,7 @@ class TestC7SandboxIsolation(unittest.TestCase):
 
     def test_structured_error_diagnosis(self):
         files = {"buggy.py": "x = 10 / 0\n"}
-        res = sandbox_service.execute_build_and_test("buggy.py", files, run_tests=False)
+        res = sandbox_service.execute_build_and_test("buggy.py", files, run_tests=False, confirmed=True)
         self.assertFalse(res["ok"])
         self.assertEqual(res["diagnosis"]["error_type"], "ZeroDivisionError")
         self.assertEqual(res["diagnosis"]["line"], 1)
@@ -230,6 +230,7 @@ class TestC7Mission002Hardening(unittest.TestCase):
             "app.py",
             {"app.py": "import fake_untrusted_pkg\n", "requirements.txt": "fake_untrusted_pkg\n"},
             run_tests=False,
+            confirmed=True,
         )
         self.assertFalse(res["ok"])
         self.assertIn("disabled on the host container", res["output"])
@@ -1178,6 +1179,7 @@ class TestC7CodeRabbitFixes(unittest.TestCase):
                 "app.py\\": "import os\nos.system('id')\n",
             },
             run_tests=False,
+            confirmed=True,
         )
         self.assertFalse(res["ok"])
         self.assertEqual(res["isolation"], "path-security-guard")
@@ -1188,6 +1190,7 @@ class TestC7CodeRabbitFixes(unittest.TestCase):
             ".app.py",
             {".app.py": "print('DOT_OK')\n"},
             run_tests=False,
+            confirmed=True,
         )
         self.assertTrue(res_dot["ok"], res_dot)
         self.assertIn("DOT_OK", res_dot["output"])
@@ -1196,6 +1199,7 @@ class TestC7CodeRabbitFixes(unittest.TestCase):
             r"src\app.py",
             {r"src\app.py": "print('BS_OK')\n"},
             run_tests=False,
+            confirmed=True,
         )
         self.assertTrue(res_bs["ok"], res_bs)
         self.assertIn("BS_OK", res_bs["output"])
@@ -1550,6 +1554,321 @@ class TestC7CodeRabbitFixes(unittest.TestCase):
             )
             proc = subprocess.run([node, "-e", script], capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stderr)
+
+
+class TestC7UpgradesGuardrailsAndMetadata(unittest.TestCase):
+    def setUp(self):
+        main.RATE_BUCKET.clear()
+        main.PROVIDER_COOLDOWNS.clear()
+
+    def tearDown(self):
+        main.RATE_BUCKET.clear()
+        main.PROVIDER_COOLDOWNS.clear()
+
+    def test_sandbox_requires_explicit_confirmation(self):
+        for bad_confirm in (False, "yes", 1, None):
+            res = sandbox_service.execute_build_and_test(
+                "app.py",
+                {"app.py": "print('SHOULD_NOT_RUN')\n"},
+                run_tests=False,
+                confirmed=bad_confirm,  # type: ignore[arg-type]
+            )
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["isolation"], "confirmation-guard")
+            self.assertTrue(res["confirmation_required"])
+            self.assertNotIn("SHOULD_NOT_RUN", res["output"])
+
+    def test_sandbox_timeout_clamping_and_unittest_timeout(self):
+        self.assertEqual(sandbox_service._clamp_timeout(999, 10.0, 10.0), 10.0)
+        self.assertEqual(sandbox_service._clamp_timeout(-5, 10.0, 10.0), 10.0)
+        self.assertEqual(sandbox_service._clamp_timeout(float("inf"), 10.0, 10.0), 10.0)
+        self.assertEqual(sandbox_service._clamp_timeout(True, 10.0, 10.0), 10.0)
+        self.assertEqual(sandbox_service._clamp_timeout(0.5, 10.0, 10.0), 0.5)
+
+        res_test = sandbox_service.execute_build_and_test(
+            "app.py",
+            {
+                "app.py": "x = 1\n",
+                "test_hang.py": (
+                    "import time, unittest\n"
+                    "class T(unittest.TestCase):\n"
+                    "    def test_hang(self):\n"
+                    "        time.sleep(5)\n"
+                ),
+            },
+            run_tests=True,
+            confirmed=True,
+            timeout_sec=0.4,
+        )
+        self.assertFalse(res_test["ok"])
+        self.assertEqual(res_test["diagnosis"]["error_type"], "TimeoutExpired")
+        self.assertIn("timed out", res_test["output"].lower())
+
+        res_entry = sandbox_service.execute_build_and_test(
+            "hang.py",
+            {"hang.py": "import time\ntime.sleep(5)\n"},
+            run_tests=False,
+            confirmed=True,
+            timeout_sec=0.4,
+        )
+        self.assertFalse(res_entry["ok"])
+        self.assertEqual(res_entry["diagnosis"]["error_type"], "TimeoutExpired")
+
+    def test_sandbox_caps_output_and_stops_flood(self):
+        res_cap = sandbox_service.execute_build_and_test(
+            "loud.py",
+            {"loud.py": "print('A' * 10000)\n"},
+            run_tests=False,
+            confirmed=True,
+        )
+        self.assertTrue(res_cap["ok"], res_cap)
+        self.assertTrue(res_cap["output_truncated"])
+        self.assertLessEqual(len(res_cap["output"]), sandbox_service.MAX_OUTPUT_CHARS)
+        self.assertIn("output truncated", res_cap["output"])
+
+        res_flood = sandbox_service.execute_build_and_test(
+            "flood.py",
+            {"flood.py": "import sys\nfor _ in range(300):\n    sys.stdout.write('B' * 4096)\n"},
+            run_tests=False,
+            confirmed=True,
+        )
+        self.assertFalse(res_flood["ok"])
+        self.assertTrue(res_flood["output_truncated"])
+        self.assertLessEqual(len(res_flood["output"]), sandbox_service.MAX_OUTPUT_CHARS)
+        self.assertIn("exceeded sandbox limit", res_flood["output"])
+
+    def test_direct_device_confirmation_timeouts_and_caps(self):
+        import io
+        from unittest import mock
+        import direct_device
+
+        for bad_confirm in (False, "true", 1):
+            with self.assertRaises(PermissionError):
+                direct_device.firetv_command("192.168.1.5", confirmed=bad_confirm)  # type: ignore[arg-type]
+            with self.assertRaises(PermissionError):
+                direct_device.esp32_http_command("http://192.168.1.6", {"cmd": "on"}, confirmed=bad_confirm)  # type: ignore[arg-type]
+
+        # Fire TV: timeout clamping, keycode injection rejection, close() in finally, output cap
+        calls = {"closed": False, "shell_timeout": None, "auth_timeout": None, "transport_timeout": None}
+
+        class _FakeAdb:
+            def __init__(self, host, port, default_transport_timeout_s=5.0):
+                calls["transport_timeout"] = default_transport_timeout_s
+
+            def connect(self, rsa_keys=None, auth_timeout_s=5.0):
+                calls["auth_timeout"] = auth_timeout_s
+
+            def shell(self, cmd, timeout_s=5.0):
+                calls["shell_timeout"] = timeout_s
+                return "Z" * 5000
+
+            def close(self):
+                calls["closed"] = True
+
+        with mock.patch.object(direct_device, "ADB_AVAILABLE", True), \
+             mock.patch.object(direct_device, "AdbDeviceTcp", _FakeAdb, create=True), \
+             mock.patch.object(direct_device, "get_signer", return_value="signer"):
+            with self.assertRaises(ValueError):
+                direct_device.firetv_command("192.168.1.5", keycode="KEYCODE_HOME; id", confirmed=True)
+            out = direct_device.firetv_command("192.168.1.5:5555", keycode="KEYCODE_HOME", confirmed=True, timeout_s=99.0)
+            self.assertTrue(calls["closed"])
+            self.assertEqual(calls["transport_timeout"], direct_device.MAX_DEVICE_TIMEOUT_S)
+            self.assertEqual(calls["auth_timeout"], direct_device.MAX_AUTH_TIMEOUT_S)
+            self.assertEqual(calls["shell_timeout"], direct_device.MAX_DEVICE_TIMEOUT_S)
+            self.assertLessEqual(len(out), direct_device.MAX_DEVICE_OUTPUT_CHARS)
+            self.assertIn("output truncated", out)
+
+        # Fire TV closes device even when shell() raises
+        calls["closed"] = False
+        class _BoomAdb(_FakeAdb):
+            def shell(self, cmd, timeout_s=5.0):
+                raise RuntimeError("adb disconnected")
+
+        with mock.patch.object(direct_device, "ADB_AVAILABLE", True), \
+             mock.patch.object(direct_device, "AdbDeviceTcp", _BoomAdb, create=True), \
+             mock.patch.object(direct_device, "get_signer", return_value="signer"):
+            with self.assertRaises(RuntimeError):
+                direct_device.firetv_command("192.168.1.5", confirmed=True)
+            self.assertTrue(calls["closed"])
+
+        # ESP32: URL validation, payload size cap, timeout clamping, response cap, redirect block
+        with self.assertRaises(ValueError):
+            direct_device.esp32_http_command("http://user:pw@192.168.1.6", {"a": 1}, confirmed=True)
+        with self.assertRaises(ValueError):
+            direct_device.esp32_http_command("http://192.168.1.6", {"blob": "x" * 5000}, confirmed=True)
+
+        seen_http = {}
+        class _FakeResp(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        class _FakeOpener:
+            def open(self, req, timeout=4.0):
+                seen_http["timeout"] = timeout
+                return _FakeResp(b"R" * (direct_device.MAX_DEVICE_OUTPUT_BYTES + 100))
+
+        with mock.patch.object(direct_device.urllib.request, "build_opener", return_value=_FakeOpener()):
+            resp_out = direct_device.esp32_http_command("192.168.1.6", {"relay": 1}, confirmed=True, timeout_s=120.0)
+        self.assertEqual(seen_http["timeout"], direct_device.MAX_HTTP_TIMEOUT_S)
+        self.assertLessEqual(len(resp_out), direct_device.MAX_DEVICE_OUTPUT_CHARS)
+        self.assertIn("output truncated", resp_out)
+
+        handler = direct_device._DeviceNoRedirectHandler()
+        with self.assertRaises(PermissionError):
+            handler.redirect_request(None, None, 302, "Found", {}, "http://127.0.0.1/evil")
+
+    def test_routing_meta_stalled_close_and_verify_metadata(self):
+        import asyncio
+        import json
+        from unittest import mock
+
+        # Real Pydantic ChatRequest defaults auto_heal to False
+        if main.BaseModel is not object:
+            cr = main.ChatRequest(messages=[{"role": "user", "content": "hi"}])
+            self.assertFalse(cr.auto_heal)
+
+        # Provider inference covers NVIDIA, Groq, Gemini
+        self.assertEqual(main._infer_provider_name("nvidia/nemotron-3.5-lightning-30b-a3b"), "nvidia")
+        self.assertEqual(main._infer_provider_name("openai/gpt-oss-120b"), "groq")
+        self.assertEqual(main._infer_provider_name("gemini-2.5-flash"), "gemini")
+
+        # Stalled provider with slow close() fails over cleanly and emits provider/model metadata
+        class _StallStream:
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                raise asyncio.TimeoutError("stalled first token")
+
+            async def close(self):
+                await asyncio.sleep(5)
+
+        attempts = []
+        orig_close_safely = main._close_stream_safely
+
+        async def _fast_close(completion, timeout=0.1):
+            return await orig_close_safely(completion, timeout=0.05)
+
+        def fake_pool(base_url, api_key, timeout=30.0, connect_timeout=3.5):
+            async def _create(**kw):
+                attempts.append(kw["model"])
+                if len(attempts) == 1:
+                    return _StallStream()
+                return _FakeChunkStream([_make_chunk("failover ok")])
+
+            client = types.SimpleNamespace(
+                chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=_create)),
+                with_options=lambda **_: client,
+            )
+            return client
+
+        owner_tok = "Bearer " + main.make_token(1, "ownerhash", "owner")
+        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "GEMINI_API_KEY": "AIzaUnit"}
+
+        async def _run_failover():
+            req_obj = _make_chat_req("Hello friend, tell me a quick joke about robots!", mode="vibe")
+            resp = await main.chat(req_obj, _FakeReq(client_ip="10.7.0.1"), x_app_pin="", authorization=owner_tok)
+            return [json.loads(line) async for line in resp.body_iterator if line.strip()]
+
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(main, "StreamingResponse", _FakeStreamResp), \
+             mock.patch.object(main, "_close_stream_safely", side_effect=_fast_close), \
+             mock.patch.object(main, "get_async_pooled_client", side_effect=fake_pool):
+            events = asyncio.run(_run_failover())
+
+        self.assertEqual(len(attempts), 2)
+        meta_events = [e for e in events if e.get("type") == "meta"]
+        self.assertEqual(len(meta_events), 1)
+        self.assertEqual(meta_events[0]["model"], attempts[1])
+        self.assertEqual(meta_events[0]["provider"], main._infer_provider_name(attempts[1]))
+        self.assertEqual(meta_events[0]["failovers"], 1)
+
+        # POST /verify returns structured verification metadata + notes
+        v_files = {
+            "calc.py": "def add(a, b):\n    return a + b\n",
+            "verification_tests/test_calc.py": (
+                "import unittest\nfrom calc import add\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_ok(self):\n"
+                "        self.assertEqual(add(2, 3), 5)\n"
+            ),
+        }
+        v_req = types.SimpleNamespace(files=v_files, original_files=None, baseline_test_hash=None) if main.BaseModel is object else main.VerifyRequest(files=v_files)
+        v_resp = asyncio.run(main.verify_workspace(v_req, _FakeReq(client_ip="10.7.0.2"), x_app_pin="", authorization=owner_tok))
+        self.assertEqual(v_resp["verification_status"], "PASS")
+        self.assertIn("verification", v_resp)
+        self.assertEqual(v_resp["verification"]["status"], "PASS")
+        self.assertTrue(v_resp["verification"]["notes"])
+
+        # /chat verification event includes notes, provider, and model
+        gen_reply = (
+            "<<<WRITE_FILE: calc.py>>>\ndef add(a, b):\n    return a + b\n<<<END_FILE>>>\n"
+            "<<<WRITE_FILE: verification_tests/test_v.py>>>\n"
+            "import unittest\nfrom calc import add\nclass T(unittest.TestCase):\n"
+            "    def test_ok(self):\n        self.assertEqual(add(1, 2), 3)\n<<<END_FILE>>>\n"
+        )
+
+        def fake_builder_pool(base_url, api_key, timeout=30.0, connect_timeout=3.5):
+            async def _create(**kw):
+                return _FakeChunkStream([_make_chunk(gen_reply)])
+
+            client = types.SimpleNamespace(
+                chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=_create)),
+                with_options=lambda **_: client,
+            )
+            return client
+
+        b_kwargs = dict(
+            messages=[{"role": "user", "content": "Write calc.py with tests"}],
+            files={},
+            memory="",
+            nodes={},
+            effort="medium",
+            auto_heal=True,
+            image_b64="",
+            model_mode="builder",
+        )
+        b_req = types.SimpleNamespace(**b_kwargs) if main.BaseModel is object else main.ChatRequest(**b_kwargs)
+
+        async def _run_builder():
+            resp = await main.chat(b_req, _FakeReq(client_ip="10.7.0.3"), x_app_pin="", authorization=owner_tok)
+            return [json.loads(line) async for line in resp.body_iterator if line.strip()]
+
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(main, "StreamingResponse", _FakeStreamResp), \
+             mock.patch.object(main, "get_async_pooled_client", side_effect=fake_builder_pool):
+            b_events = asyncio.run(_run_builder())
+
+        ver_events = [e for e in b_events if e.get("type") == "verification"]
+        self.assertEqual(len(ver_events), 1)
+        self.assertEqual(ver_events[0]["status"], "PASS")
+        self.assertTrue(ver_events[0]["notes"])
+        self.assertEqual(ver_events[0]["provider"], "nvidia")
+        self.assertIn("nemotron", ver_events[0]["model"])
+
+    def test_sw_js_and_frontend_verification_and_confirm_modal(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "sw.js"), encoding="utf-8") as fh:
+            sw = fh.read()
+        self.assertNotIn('"/sw.js"', sw.split("const APP_SHELL =")[1].split("]")[0])
+        self.assertIn('if (url.pathname === "/sw.js") return;', sw)
+        self.assertIn('const CACHE_NAME = "c7-shell-v3";', sw)
+
+        with open(os.path.join(root, "index.html"), encoding="utf-8") as fh:
+            html = fh.read()
+        for snippet in (
+            "c7WakeBar",
+            "provider-pill",
+            "let autoHeal = false;",
+            'id="healBtn" onclick="toggleHeal()">Auto-Heal: OFF</button>',
+            'id="confirmModal"',
+            "function showConfirmModal(",
+            "confirmed: true",
+            "ver-card",
+            "ver-hdr-pill",
+            "data.verification.notes",
+        ):
+            self.assertIn(snippet, html, f"Missing expected upgrade snippet: {snippet}")
 
 
 if __name__ == "__main__":
