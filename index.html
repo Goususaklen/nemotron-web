@@ -1245,6 +1245,58 @@
       cursor: pointer;
       white-space: nowrap;
     }
+
+    /* --- WAKE-UP BAR & PROVIDER PILL --- */
+    .c7-wake-bar {
+      position: fixed;
+      left: 50%;
+      top: calc(62px + env(safe-area-inset-top));
+      transform: translateX(-50%) translateY(-6px);
+      max-width: min(92vw, 340px);
+      background: var(--surface-2);
+      color: var(--text-dim);
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      z-index: 30;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+      transition: opacity 0.2s ease, transform 0.22s var(--spring), visibility 0.2s ease;
+    }
+    .c7-wake-bar.show {
+      opacity: 1;
+      visibility: visible;
+      transform: translateX(-50%) translateY(0);
+    }
+    .c7-wake-bar .wake-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--gemini-blue); flex-shrink: 0;
+      animation: pulseOrb 1.5s infinite ease-in-out;
+    }
+    .provider-pill {
+      display: none;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--muted);
+      background: var(--gemini-tint);
+      border: 1px solid var(--border);
+      padding: 1px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 180px;
+      flex-shrink: 1;
+      min-width: 0;
+    }
+    .provider-pill.show { display: inline-flex; }
   </style>
   <meta name="theme-color" content="#141413" />
   <link rel="manifest" href="/manifest.json" />
@@ -1264,6 +1316,9 @@
   </script>
 </head>
 <body>
+
+  <!-- WAKE-UP STATUS (shown only if the backend is slow to respond) -->
+  <div class="c7-wake-bar" id="c7WakeBar" role="status" aria-live="polite"><span class="wake-dot" aria-hidden="true"></span>Waking up C7...</div>
 
   <!-- TOP BAR -->
   <header class="topbar">
@@ -1814,6 +1869,45 @@
       _toastTimer = setTimeout(() => el.classList.remove("show"), ms);
     }
 
+    /* --- WAKE-UP BAR --- */
+    let _wakeTimer = null;
+    function hideC7WakeBar() {
+      clearTimeout(_wakeTimer);
+      _wakeTimer = null;
+      const el = document.getElementById("c7WakeBar");
+      if (el) el.classList.remove("show");
+    }
+    function showC7WakeBarAfterDelay(ms = 2000) {
+      hideC7WakeBar();
+      _wakeTimer = setTimeout(() => {
+        _wakeTimer = null;
+        const el = document.getElementById("c7WakeBar");
+        if (el) el.classList.add("show");
+      }, ms);
+    }
+    function pingC7BackendOnce() {
+      showC7WakeBarAfterDelay(2000);
+      fetch("/health", { cache: "no-store" })
+        .then(() => hideC7WakeBar())
+        .catch(() => hideC7WakeBar());
+    }
+
+    /* Provider/model label from stream metadata, when present.
+       The backend currently reports the model via status text
+       ("Thinking • <model>"); structured provider/model fields win if sent. */
+    function _providerLabelFrom(obj) {
+      if (!obj || typeof obj !== "object") return "";
+      const prov = String(obj.provider || "").trim();
+      const rawModel = String(obj.model || obj.model_id || obj.modelId || "").trim();
+      const model = rawModel ? rawModel.split("/").filter(Boolean).pop() || rawModel : "";
+      if (prov && model) return prov === model ? model : prov + " • " + model;
+      return model || prov;
+    }
+    function _providerLabelFromStatus(text) {
+      const match = String(text || "").match(/(?:Thinking|Switching)\s*•\s*(.+)$/i);
+      return match ? match[1].trim() : "";
+    }
+
     let _activeStreamCtrl = null;
     let _streamEpoch = 0;
     let _draftTimer = null;
@@ -2215,6 +2309,7 @@
       }
       requestAnimationFrame(updateModeGlide);
       if (authToken) refreshSession();
+      pingC7BackendOnce();
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("/sw.js").catch(() => {});
       }
@@ -2504,6 +2599,16 @@
         st.textContent = statusText;
         hdr.appendChild(st);
       }
+      const prov = document.createElement("span");
+      prov.className = "provider-pill";
+      prov.dataset.providerPill = "1";
+      const initialProvLabel = typeof opts.providerLabel === "string" ? opts.providerLabel.trim() : "";
+      if (initialProvLabel) {
+        prov.textContent = initialProvLabel;
+        prov.title = initialProvLabel;
+        prov.classList.add("show");
+      }
+      hdr.appendChild(prov);
       const right = document.createElement("div");
       right.className = "ai-hdr-right";
       const copyBtn = createCopyMsgBtn(opts.getCopyText || (() => heartText || ""));
@@ -2548,7 +2653,7 @@
           row.className = "msg-row";
           const ai = document.createElement("div");
           ai.className = "msg-ai";
-          ai.appendChild(createAiHeader(null, false, m.content, { allowRegen: idx === history.length - 1 }));
+          ai.appendChild(createAiHeader(null, false, m.content, { allowRegen: idx === history.length - 1, providerLabel: _providerLabelFrom(m) }));
           const body = document.createElement("div");
           body.className = "ai-body";
           body.innerHTML = formatMarkdown(m.content);
@@ -2786,6 +2891,7 @@ window.addEventListener("error", function(e) {
 
       const orbEl = aiDiv.querySelector(".ai-orb");
       const statusEl = aiDiv.querySelector(".ai-status");
+      const providerPillEl = aiDiv.querySelector("[data-provider-pill]");
       const heartBtn = aiDiv.querySelector(".liq-heart");
       const copyBtnEl = aiDiv.querySelector(".ai-act-btn");
       const thinkEl = thinkWrap.querySelector(".think-box");
@@ -2802,8 +2908,12 @@ window.addEventListener("error", function(e) {
       let hadError = false;
       let wasAborted = false;
       let renderScheduled = false;
+      let _streamRafId = null;
       let dirtyAnswer = false;
       let dirtyThink = false;
+      let answeredProvider = "";
+      let answeredModel = "";
+      let answeredLabel = "";
 
       function armIdleTimeout(ms = 45000) {
         clearTimeout(_readTimeoutTimer);
@@ -2839,7 +2949,11 @@ window.addEventListener("error", function(e) {
                 _trailingTimer = null;
                 if (!isStale() && (dirtyAnswer || fullAnswer)) {
                   dirtyAnswer = false;
-                  renderAnswerPreservingCodeScroll(true);
+                  // Batch the throttled tail render into the next frame
+                  // so streamed Markdown never fights the scroll thread.
+                  requestAnimationFrame(() => {
+                    if (!isStale()) renderAnswerPreservingCodeScroll(true);
+                  });
                 }
               }, wait);
             }
@@ -2863,6 +2977,7 @@ window.addEventListener("error", function(e) {
 
       function flushStreamFrame(forceNow) {
         renderScheduled = false;
+        _streamRafId = null;
         if (isStale()) return;
         const hadThink = dirtyThink;
         if (dirtyThink) {
@@ -2882,14 +2997,28 @@ window.addEventListener("error", function(e) {
       function scheduleRender() {
         if (!renderScheduled && !isStale()) {
           renderScheduled = true;
-          requestAnimationFrame(() => flushStreamFrame(false));
+          // Batch streamed Markdown into one render per frame.
+          _streamRafId = requestAnimationFrame(() => flushStreamFrame(false));
         }
       }
 
       function handleStreamEvent(evt) {
         if (!evt || isStale()) return;
+        hideC7WakeBar();
+        const evtLabel = _providerLabelFrom(evt) || (evt.type === "status" ? _providerLabelFromStatus(evt.text) : "");
+        if (evtLabel) {
+          answeredLabel = evtLabel;
+          answeredProvider = String(evt.provider || "").trim();
+          answeredModel = String(evt.model || evt.model_id || evt.modelId || "").trim() || evtLabel;
+          if (providerPillEl) {
+            providerPillEl.textContent = evtLabel;
+            providerPillEl.title = evtLabel;
+            providerPillEl.classList.add("show");
+          }
+        }
         if (evt.type === "status") {
-          statusEl.textContent = evt.text;
+          const rawStatus = String(evt.text || "");
+          statusEl.textContent = evtLabel ? (rawStatus.replace(/\s*•\s*.*$/, "").trim() || rawStatus) : rawStatus;
         } else if (evt.type === "thinking") {
           fullThink += evt.text;
           dirtyThink = true;
@@ -2925,6 +3054,7 @@ window.addEventListener("error", function(e) {
         }
       }
 
+      showC7WakeBarAfterDelay(2000);
       _coldStartTimer = setTimeout(() => {
         if (!isStale() && !fullAnswer && !fullThink && statusEl.textContent === "Thinking...") {
           statusEl.textContent = "Waking server...";
@@ -2950,6 +3080,7 @@ window.addEventListener("error", function(e) {
           })
         });
         clearTimeout(_coldStartTimer);
+        hideC7WakeBar();
         if (isStale()) return;
 
         if (!res.ok) {
@@ -3023,7 +3154,12 @@ window.addEventListener("error", function(e) {
         }
         parseAndApplyFiles(fullAnswer, true);
         if (fullAnswer.trim()) {
-          history.push({ role: "assistant", content: fullAnswer });
+          const asstMsg = { role: "assistant", content: fullAnswer };
+          if (answeredLabel) {
+            if (answeredProvider) asstMsg.provider = answeredProvider;
+            asstMsg.model = answeredModel || answeredLabel;
+          }
+          history.push(asstMsg);
         }
         _persistHistorySafe(history);
         if (typeof saveActiveThread === "function") saveActiveThread();
@@ -3075,6 +3211,8 @@ window.addEventListener("error", function(e) {
         clearTimeout(_coldStartTimer);
         clearTimeout(_readTimeoutTimer);
         clearTimeout(_trailingTimer);
+        if (_streamRafId) { cancelAnimationFrame(_streamRafId); _streamRafId = null; }
+        hideC7WakeBar();
         _streamReader = null;
         if (_activeStreamCtrl === streamCtrl) {
           _activeStreamCtrl = null;
