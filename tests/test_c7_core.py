@@ -32,10 +32,12 @@ for mod_name in ("fastapi", "fastapi.middleware", "fastapi.middleware.cors", "fa
                     def api_route(self, *a, **kw): return lambda fn: fn
                 class _HTTPException(Exception):
                     def __init__(self, status_code=400, detail=""): self.status_code = status_code; self.detail = detail
+                class _HeaderDefault:
+                    pass
                 stub.BackgroundTasks = object
                 stub.FastAPI = _FastAPI
                 stub.File = lambda *a, **kw: None
-                stub.Header = lambda *a, **kw: ""
+                stub.Header = lambda *a, **kw: _HeaderDefault()
                 stub.HTTPException = _HTTPException
                 stub.Request = object
                 stub.UploadFile = object
@@ -364,6 +366,798 @@ class TestC7AuthSecretMigration(unittest.TestCase):
         self.assertIn('fetch("/nodes", { headers: buildAuthHeaders(false) })', html)
         self.assertIn('fetch("/github/pull", {\n          method: "POST",\n          headers: buildAuthHeaders(true)', html)
         self.assertIn('fetch("/verify", {\n          method: "POST",\n          headers: buildAuthHeaders(true)', html)
+
+
+class _FakeReq:
+    def __init__(self, headers=None, client_ip="127.0.0.10", json_body=None, raw_exc=None):
+        self.headers = {k.lower(): v for k, v in (headers or {}).items()}
+        self.client = types.SimpleNamespace(host=client_ip)
+        self._json_body = json_body
+        self._raw_exc = raw_exc
+
+    async def json(self):
+        if self._raw_exc is not None:
+            raise self._raw_exc
+        return self._json_body
+
+
+class _FakeBgTasks:
+    def __init__(self):
+        self.tasks = []
+
+    def add_task(self, fn, *args, **kwargs):
+        self.tasks.append((fn, args, kwargs))
+
+
+class _FakeStreamResp:
+    def __init__(self, body_iterator, media_type=None, headers=None):
+        self.body_iterator = body_iterator
+        self.media_type = media_type
+        self.headers = headers or {}
+
+
+class _FakeChunkStream:
+    def __init__(self, items, fail_after=None):
+        self._items = list(items)
+        self._idx = 0
+        self._fail_after = fail_after
+        self.closed = False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._idx < len(self._items):
+            item = self._items[self._idx]
+            self._idx += 1
+            return item
+        if self._fail_after is not None:
+            exc = self._fail_after
+            self._fail_after = None
+            raise exc
+        raise StopAsyncIteration
+
+    async def close(self):
+        self.closed = True
+
+
+def _make_chunk(content=None, reasoning=None, empty_choices=False):
+    if empty_choices:
+        return types.SimpleNamespace(choices=[])
+    delta = types.SimpleNamespace(content=content, reasoning_content=reasoning)
+    return types.SimpleNamespace(choices=[types.SimpleNamespace(delta=delta)])
+
+
+def _make_chat_req(content="hello there", mode="vibe", image_b64=""):
+    if main.BaseModel is object:
+        return types.SimpleNamespace(
+            messages=[{"role": "user", "content": content}],
+            files={},
+            memory="",
+            nodes={},
+            effort="medium",
+            auto_heal=False,
+            image_b64=image_b64,
+            model_mode=mode,
+        )
+    return main.ChatRequest(
+        messages=[{"role": "user", "content": content}],
+        files={},
+        memory="",
+        nodes={},
+        effort="medium",
+        auto_heal=False,
+        image_b64=image_b64,
+        model_mode=mode,
+    )
+
+
+class TestC7ProviderFailoverAndGuardrails(unittest.TestCase):
+    def setUp(self):
+        main.PROVIDER_COOLDOWNS.clear()
+        main.RATE_BUCKET.clear()
+
+    def tearDown(self):
+        main.PROVIDER_COOLDOWNS.clear()
+        main.RATE_BUCKET.clear()
+
+    def test_provider_chain_strictly_nvidia_groq_gemini(self):
+        import asyncio
+        import json
+        from unittest import mock
+
+        allowed_urls = {
+            "https://integrate.api.nvidia.com/v1",
+            "https://api.groq.com/openai/v1",
+            "https://generativelanguage.googleapis.com/v1beta/openai/",
+        }
+        seen = []
+
+        def fake_pool(base_url, api_key, timeout=30.0, connect_timeout=3.5):
+            seen.append((base_url, api_key))
+
+            async def _create(**kw):
+                seen.append(("model", kw["model"]))
+                if kw.get("stream", True):
+                    return _FakeChunkStream([_make_chunk("ok")])
+                return types.SimpleNamespace(choices=[types.SimpleNamespace(message=types.SimpleNamespace(content="ok"))])
+
+            return types.SimpleNamespace(
+                chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=_create)),
+                with_options=lambda **_: types.SimpleNamespace(
+                    chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=_create))
+                ),
+            )
+
+        owner_tok = "Bearer " + main.make_token(1, "ownerhash", "owner")
+        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "GEMINI_API_KEY": "AIzaUnit"}
+
+        async def _run():
+            for mode, img in (
+                ("vibe", ""),
+                ("think", ""),
+                ("builder", ""),
+                ("lite", ""),
+                ("vibe", "data:image/png;base64,AA=="),
+            ):
+                seen.clear()
+                req_obj = _make_chat_req("Write a python script" if mode == "builder" else "Explain physics step by step", mode=mode, image_b64=img)
+                resp = await main.chat(req_obj, _FakeReq(client_ip=f"10.0.0.{len(mode)}"), x_app_pin="", authorization=owner_tok)
+                lines = [json.loads(line) async for line in resp.body_iterator if line.strip()]
+                self.assertTrue(any(ev.get("type") == "answer" for ev in lines), (mode, lines))
+                urls = [a for a, _ in seen if a != "model"]
+                models = [b for a, b in seen if a == "model"]
+                self.assertTrue(urls and set(urls).issubset(allowed_urls), urls)
+                for m in models:
+                    low = m.lower()
+                    self.assertNotIn("openrouter", low)
+                    self.assertNotIn("gpt-4", low)
+
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(main, "StreamingResponse", _FakeStreamResp), \
+             mock.patch.object(main, "get_async_pooled_client", side_effect=fake_pool):
+            asyncio.run(_run())
+
+    def test_failover_on_429_5xx_and_secret_redaction(self):
+        import asyncio
+        import json
+        from unittest import mock
+
+        class _HttpErr(Exception):
+            def __init__(self, msg, status_code, retry_after=None):
+                super().__init__(msg)
+                self.status_code = status_code
+                headers = {"retry-after": str(retry_after)} if retry_after is not None else {}
+                self.response = types.SimpleNamespace(status_code=status_code, headers=headers)
+
+        calls = []
+
+        def fake_pool(base_url, api_key, timeout=30.0, connect_timeout=3.5):
+            def _make_client():
+                async def _create(**kw):
+                    model = kw["model"]
+                    calls.append(model)
+                    if len(calls) == 1:
+                        raise _HttpErr("rate limited", 429, retry_after=30)
+                    if len(calls) == 2:
+                        raise _HttpErr("upstream 502 bad key nvapi-SECRETKEYVALUE1234567890", 502)
+                    return _FakeChunkStream([_make_chunk("recovered!")])
+
+                return types.SimpleNamespace(
+                    chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=_create)),
+                    with_options=lambda **_: _make_client(),
+                )
+
+            return _make_client()
+
+        owner_tok = "Bearer " + main.make_token(1, "ownerhash", "owner")
+        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "GEMINI_API_KEY": "AIzaUnit"}
+
+        async def _run():
+            req_obj = _make_chat_req("Hello friend, tell me a quick joke about robots!", mode="vibe")
+            resp = await main.chat(req_obj, _FakeReq(client_ip="10.0.1.1"), x_app_pin="", authorization=owner_tok)
+            return [json.loads(line) async for line in resp.body_iterator if line.strip()]
+
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(main, "StreamingResponse", _FakeStreamResp), \
+             mock.patch.object(main, "get_async_pooled_client", side_effect=fake_pool):
+            events = asyncio.run(_run())
+
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(any(e["type"] == "status" and e["text"].startswith("Switching • ") for e in events))
+        self.assertTrue(any(e["type"] == "answer" and e["text"] == "recovered!" for e in events))
+        self.assertFalse(main.is_provider_healthy(calls[0]))
+        self.assertFalse(main.is_provider_healthy(calls[1]))
+
+        # All providers fail -> secret is redacted and long body truncated
+        def all_fail_pool(base_url, api_key, timeout=30.0, connect_timeout=3.5):
+            async def _create(**kw):
+                raise _HttpErr("nvapi-TOPSECRET999999999999 " + ("<html>" * 60), 503)
+
+            client = types.SimpleNamespace(
+                chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=_create)),
+                with_options=lambda **_: client,
+            )
+            return client
+
+        main.PROVIDER_COOLDOWNS.clear()
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(main, "StreamingResponse", _FakeStreamResp), \
+             mock.patch.object(main, "get_async_pooled_client", side_effect=all_fail_pool):
+            err_events = asyncio.run(_run())
+
+        err_text = next(e["text"] for e in err_events if e["type"] == "error")
+        self.assertNotIn("nvapi-TOPSECRET999999999999", err_text)
+        self.assertIn("[REDACTED]", err_text)
+        self.assertIn("...", err_text)
+
+    def test_no_failover_after_partial_answer_and_empty_stream_fallback(self):
+        import asyncio
+        import json
+        from unittest import mock
+
+        calls = []
+
+        def partial_fail_pool(base_url, api_key, timeout=30.0, connect_timeout=3.5):
+            async def _create(**kw):
+                calls.append(kw["model"])
+                return _FakeChunkStream([_make_chunk("partial ")], fail_after=asyncio.TimeoutError("stall"))
+
+            client = types.SimpleNamespace(
+                chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=_create)),
+                with_options=lambda **_: client,
+            )
+            return client
+
+        owner_tok = "Bearer " + main.make_token(1, "ownerhash", "owner")
+        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "GEMINI_API_KEY": "AIzaUnit"}
+
+        async def _run_partial():
+            req_obj = _make_chat_req("Tell me something interesting about space today.", mode="vibe")
+            resp = await main.chat(req_obj, _FakeReq(client_ip="10.0.2.1"), x_app_pin="", authorization=owner_tok)
+            return [json.loads(line) async for line in resp.body_iterator if line.strip()]
+
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(main, "StreamingResponse", _FakeStreamResp), \
+             mock.patch.object(main, "get_async_pooled_client", side_effect=partial_fail_pool):
+            events = asyncio.run(_run_partial())
+
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(any(e["type"] == "answer" and e["text"] == "partial " for e in events))
+        self.assertTrue(any(e["type"] == "error" and "Stream interrupted" in e["text"] for e in events))
+
+        # Empty stream falls back cleanly to non-stream completion on same provider
+        calls.clear()
+
+        def empty_stream_pool(base_url, api_key, timeout=30.0, connect_timeout=3.5):
+            async def _create(**kw):
+                calls.append((kw["model"], kw.get("stream", True)))
+                if kw.get("stream", True):
+                    return _FakeChunkStream([_make_chunk(empty_choices=True)])
+                return types.SimpleNamespace(
+                    choices=[types.SimpleNamespace(message=types.SimpleNamespace(content="non-stream ok"))]
+                )
+
+            client = types.SimpleNamespace(
+                chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=_create)),
+                with_options=lambda **_: client,
+            )
+            return client
+
+        main.PROVIDER_COOLDOWNS.clear()
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(main, "StreamingResponse", _FakeStreamResp), \
+             mock.patch.object(main, "get_async_pooled_client", side_effect=empty_stream_pool):
+            events2 = asyncio.run(_run_partial())
+
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[0][1])
+        self.assertFalse(calls[1][1])
+        self.assertTrue(any(e["type"] == "answer" and e["text"] == "non-stream ok" for e in events2))
+
+    def test_provider_cooldown_classification(self):
+        import asyncio
+
+        def _err(code, retry_after=None):
+            e = RuntimeError("boom")
+            e.status_code = code
+            e.response = types.SimpleNamespace(
+                status_code=code,
+                headers={"retry-after": str(retry_after)} if retry_after is not None else {},
+            )
+            return e
+
+        self.assertEqual(main._provider_cooldown_for_error(_err(429)), 60)
+        self.assertEqual(main._provider_cooldown_for_error(_err(429, 5)), 15)
+        self.assertEqual(main._provider_cooldown_for_error(_err(429, 999)), 180)
+        self.assertEqual(main._provider_cooldown_for_error(_err(401)), 300)
+        self.assertEqual(main._provider_cooldown_for_error(_err(503)), 45)
+        self.assertEqual(main._provider_cooldown_for_error(asyncio.TimeoutError()), 45)
+
+
+class TestC7AuthRejectionAndDbFallback(unittest.TestCase):
+    def test_auth_gates_reject_missing_invalid_expired_tokens(self):
+        import base64
+        import hashlib
+        import hmac
+        import json
+        import time
+
+        # Missing / invalid / tampered tokens rejected with 401
+        for bad in ("", "Bearer invalid", "Basic abc", "Bearer a.b"):
+            with self.assertRaises(main.HTTPException) as ctx:
+                main.require_signed_in("guest", bad, "auth_test_1")
+            self.assertEqual(ctx.exception.status_code, 401)
+
+        # Expired token rejected with 401
+        payload = json.dumps({"uid": 9, "eh": "h", "role": "owner", "iat": int(time.time()) - 200, "exp": int(time.time()) - 10}).encode()
+        b64 = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+        sig = hmac.new(main.AUTH_SECRET, b64.encode(), hashlib.sha256).hexdigest()
+        with self.assertRaises(main.HTTPException) as ctx:
+            main.require_signed_in("", f"Bearer {b64}.{sig}", "auth_test_2")
+        self.assertEqual(ctx.exception.status_code, 401)
+
+        # Member allowed on require_signed_in but rejected with 403 on require_owner
+        member_tok = "Bearer " + main.make_token(5, "mh", "member")
+        main.require_signed_in("", member_tok, "auth_test_3")
+        with self.assertRaises(main.HTTPException) as ctx:
+            main.require_owner("", member_tok, "auth_test_3")
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_auth_secret_same_previous_disables_dual_read(self):
+        from unittest import mock
+
+        same = "x" * 40
+        with mock.patch.dict(os.environ, {"RENDER": "true", "AUTH_SECRET": same, "AUTH_SECRET_PREVIOUS": same}, clear=False):
+            primary, prev, _, prev_master = main._resolve_auth_secrets()
+            self.assertEqual(primary, same.encode("utf-8"))
+            self.assertIsNone(prev)
+            self.assertIsNone(prev_master)
+
+    def test_turso_val_safe_json_and_auth_me_503_on_db_outage(self):
+        from unittest import mock
+
+        self.assertEqual(main._turso_val(True), {"type": "integer", "value": "1"})
+        self.assertEqual(main._turso_val(False), {"type": "integer", "value": "0"})
+        self.assertEqual(main._turso_val(1.5), {"type": "float", "value": 1.5})
+        self.assertEqual(main._safe_json_loads("{bad", ["fallback"]), ["fallback"])
+
+        tok = "Bearer " + main.make_token(12, "eh", "member")
+        with mock.patch.object(main, "_ensure_auth_db_ready", return_value=None), \
+             mock.patch.object(main, "db_query", side_effect=RuntimeError("turso down")):
+            with self.assertRaises(main.HTTPException) as ctx:
+                main.auth_me(_FakeReq(client_ip="10.1.0.1"), authorization=tok)
+            self.assertEqual(ctx.exception.status_code, 503)
+
+        # Malformed uid claim returns 401 (not 503)
+        import base64, hashlib, hmac, json, time
+        bad_payload = json.dumps({"uid": "not-an-int", "eh": "h", "role": "member", "iat": int(time.time()), "exp": int(time.time()) + 300}).encode()
+        b64 = base64.urlsafe_b64encode(bad_payload).decode().rstrip("=")
+        sig = hmac.new(main.AUTH_SECRET, b64.encode(), hashlib.sha256).hexdigest()
+        with self.assertRaises(main.HTTPException) as ctx:
+            main.auth_me(_FakeReq(client_ip="10.1.0.2"), authorization=f"Bearer {b64}.{sig}")
+        self.assertEqual(ctx.exception.status_code, 401)
+
+    def test_threads_sync_validation_and_sqlite_fallback(self):
+        import asyncio
+        from unittest import mock
+
+        # Unauthenticated rejected
+        with self.assertRaises(main.HTTPException) as ctx:
+            asyncio.run(main.api_get_threads(_FakeReq()))
+        self.assertEqual(ctx.exception.status_code, 401)
+
+        tok = "Bearer " + main.make_token(77, "eh77", "member")
+        auth_hdr = {"Authorization": tok}
+
+        # Malformed / non-dict JSON rejected with 400
+        with self.assertRaises(main.HTTPException) as ctx:
+            asyncio.run(main.api_sync_threads(_FakeReq(auth_hdr, raw_exc=ValueError("bad json")), _FakeBgTasks()))
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with self.assertRaises(main.HTTPException) as ctx:
+            asyncio.run(main.api_sync_threads(_FakeReq(auth_hdr, json_body=["not-a-dict"]), _FakeBgTasks()))
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        # Non-numeric updatedAt tolerated cleanly
+        bg = _FakeBgTasks()
+        res = asyncio.run(main.api_sync_threads(
+            _FakeReq(auth_hdr, json_body={"threads": [{"id": "t1", "title": "Hi", "updatedAt": "bad", "messages": []}]}),
+            bg,
+        ))
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(bg.tasks), 1)
+
+        # Turso outage falls back to local SQLite cache without poisoning turso ready state
+        with tempfile.TemporaryDirectory() as td:
+            db_file = os.path.join(td, "nested", "fallback.db")
+            orig_db = main.DB_PATH
+            orig_ready = set(main._THREADS_TABLE_READY_BACKENDS)
+            try:
+                main.DB_PATH = db_file
+                main._THREADS_TABLE_READY_BACKENDS.clear()
+                orig_wal = set(main._SQLITE_WAL_READY_PATHS)
+                main._SQLITE_WAL_READY_PATHS.clear()
+
+                async def _turso_down(*a, **kw):
+                    raise TimeoutError("turso offline")
+
+                with mock.patch.object(main, "_turso_configured", return_value=True), \
+                     mock.patch.object(main, "async_db_query", side_effect=_turso_down):
+                    asyncio.run(main._persist_threads_sync("u_77", '[{"id":"t1","title":"Cached","messages":[]}]', 1234))
+                    self.assertFalse(any(b[0] == "turso" for b in main._THREADS_TABLE_READY_BACKENDS))
+                    got = asyncio.run(main.api_get_threads(_FakeReq(auth_hdr)))
+                    self.assertEqual(got["threads"][0]["title"], "Cached")
+                    self.assertEqual(got["updated_at"], 1234)
+                    self.assertTrue(got.get("degraded"))
+                    # Confirm SQLite row is encrypted at rest
+                    raw_row = main._sqlite_query("SELECT threads_json FROM user_threads WHERE user_key = ?", ("u_77",), fetch="one")
+                    self.assertTrue(raw_row and str(raw_row[0]).startswith("enc:v1:"))
+                    # Empty cache when Turso is down returns 503 instead of lying with empty 200
+                    empty_tok = "Bearer " + main.make_token(88, "eh88", "member")
+                    with self.assertRaises(main.HTTPException) as ctx:
+                        asyncio.run(main.api_get_threads(_FakeReq({"Authorization": empty_tok})))
+                    self.assertEqual(ctx.exception.status_code, 503)
+            finally:
+                main.DB_PATH = orig_db
+                main._THREADS_TABLE_READY_BACKENDS.clear()
+                main._THREADS_TABLE_READY_BACKENDS.update(orig_ready)
+                main._SQLITE_WAL_READY_PATHS.clear()
+                main._SQLITE_WAL_READY_PATHS.update(orig_wal)
+
+    def test_migrate_script_guards_and_atomic_rollback(self):
+        import sqlite3
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+        import migrate_auth_secret as mig
+
+        self.assertEqual(mig._turso_val(True), {"type": "integer", "value": "1"})
+        self.assertEqual(mig._turso_val(False), {"type": "integer", "value": "0"})
+        self.assertEqual(mig._turso_val(2.5), {"type": "float", "value": 2.5})
+
+        same = "s" * 40
+        with self.assertRaises(ValueError):
+            mig.run_migration(lambda sql, p: [], same, same, "dek", mode="apply")
+
+        old_secret = "old-secret-for-rollback-check"
+        new_secret = "new-strong-secret-0123456789abcdef-rollback"
+        dek = "dek-rb"
+        old_key = mig.derive_master_key(dek, old_secret)
+
+        with tempfile.TemporaryDirectory() as td:
+            db_path = os.path.join(td, "atomic.db")
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT, email_hash TEXT, history_json TEXT, files_json TEXT, memory_text TEXT)"
+            )
+            for uid in (1, 2):
+                conn.execute(
+                    "INSERT INTO users (id, name, email, email_hash, history_json, files_json, memory_text) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        uid,
+                        mig.encrypt_v1(f"U{uid}", old_key),
+                        mig.encrypt_v1(f"u{uid}@example.com", old_key),
+                        mig.blind_index(f"u{uid}@example.com", old_key),
+                        mig.encrypt_v1("[]", old_key),
+                        mig.encrypt_v1("{}", old_key),
+                        mig.encrypt_v1("", old_key),
+                    ),
+                )
+            conn.commit()
+            conn.close()
+
+            q, close = mig._open_sqlite_runner(mig.Path(db_path))
+            orig_update_count = {"n": 0}
+
+            def faulty_q(sql, params=()):
+                if sql.lstrip().upper().startswith("UPDATE"):
+                    orig_update_count["n"] += 1
+                    if orig_update_count["n"] == 2:
+                        raise RuntimeError("simulated mid-migration failure")
+                return q(sql, params)
+
+            faulty_q.begin = q.begin
+            faulty_q.commit = q.commit
+            faulty_q.rollback = q.rollback
+            try:
+                with self.assertRaises(RuntimeError):
+                    mig.run_migration(faulty_q, old_secret, new_secret, dek, mode="apply")
+                row1 = q("SELECT email FROM users WHERE id = 1", ())[0]
+                self.assertEqual(mig.decrypt_v1(row1[0], old_key), "u1@example.com")
+            finally:
+                close()
+
+
+class TestC7FrontendResilienceAndGuardrails(unittest.TestCase):
+    def _read_html(self):
+        html_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "index.html")
+        with open(html_path, encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_frontend_js_syntax_and_format_markdown_preserved(self):
+        import re
+        import shutil
+        import subprocess
+
+        html = self._read_html()
+        # formatMarkdown regex escaping guardrails
+        self.assertIn(r'const escHtml = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");', html)
+        self.assertIn(r's = s.replace(/\$\$([\s\S]+?)\$\$/g, match => {', html)
+        self.assertIn(r's = s.replace(/\$([^\$\n]+?)\$/g, match => {', html)
+        self.assertIn(r'.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")', html)
+
+        node = shutil.which("node")
+        if node:
+            scripts = re.findall(r"<script(?![^>]*\bsrc=)(?![^>]*importmap)[^>]*>([\s\S]*?)</script>", html, flags=re.I)
+            self.assertGreaterEqual(len(scripts), 4)
+            with tempfile.TemporaryDirectory() as td:
+                for idx, body in enumerate(scripts):
+                    js_file = os.path.join(td, f"block_{idx}.js")
+                    with open(js_file, "w", encoding="utf-8") as jf:
+                        jf.write(body)
+                    proc = subprocess.run([node, "--check", js_file], capture_output=True, text=True)
+                    self.assertEqual(proc.returncode, 0, f"JS syntax error in script block {idx}: {proc.stderr}")
+
+    def test_frontend_auth_recovery_streaming_and_race_guards(self):
+        html = self._read_html()
+        for snippet in (
+            "function safeJsonStorage(",
+            "function handleAuthExpired(",
+            "function _persistHistorySafe(",
+            "function abortActiveStream(",
+            "const C7_RENDER_WINDOW = 40;",
+            "let _streamEpoch = 0;",
+            "buf += decoder.decode();",
+            "armIdleTimeout(45000);",
+            "if (_activeStreamCtrl === streamCtrl)",
+            'sendMessage({ text: promptText, imageB64: prevImg, isRegen: true });',
+            'fetch("/run", { method: "POST", headers: buildAuthHeaders(true)',
+            'fetch("/github/push", {\n          method: "POST",\n          headers: buildAuthHeaders(true)',
+            'fetch("/nodes/register", {\n          method: "POST",\n          headers: buildAuthHeaders(true)',
+            'fetch("/nodes/" + encodeURIComponent(name), { method: "DELETE", headers: buildAuthHeaders(false) })',
+            'fetch("/auth/me", { headers: buildAuthHeaders(false, false) })',
+            'fetch("/auth/sync", {\n            method: "POST",\n            headers: buildAuthHeaders(true, false)',
+            'fetch("/api/threads/sync", {\n          method: "POST",\n          headers: buildAuthHeaders(true, false)',
+            'fetch("/api/threads", {\n          headers: buildAuthHeaders(false, false)',
+            "function clearSessionState(",
+            "let _sessionGhToken = \"\";",
+            'm.image.startsWith("data:image/")',
+            "if (!_activeStreamCtrl)",
+            "if (!hadError && _lastRenderedAnswerLen !== fullAnswer.length)",
+        ):
+            self.assertIn(snippet, html, f"Missing expected frontend guardrail: {snippet}")
+        self.assertNotIn('localStorage.setItem("c7_gh_token"', html)
+        self.assertNotIn('localStorage.getItem("c7_gh_token"', html)
+
+
+class TestC7ReviewAndSecurityRegressions(unittest.TestCase):
+    def setUp(self):
+        main.RATE_BUCKET.clear()
+        main.PROVIDER_COOLDOWNS.clear()
+
+    def tearDown(self):
+        main.RATE_BUCKET.clear()
+        main.PROVIDER_COOLDOWNS.clear()
+
+    def test_turso_error_classification_null_response_and_no_insert_retry(self):
+        import urllib.error
+        from unittest import mock
+
+        err_401 = urllib.error.HTTPError("https://db.example/v2/pipeline", 401, "Unauthorized", {}, None)
+        err_503 = urllib.error.HTTPError("https://db.example/v2/pipeline", 503, "Unavailable", {}, None)
+        self.assertFalse(main._is_transient_turso_error(err_401))
+        self.assertTrue(main._is_transient_turso_error(err_503))
+        self.assertTrue(main._is_transient_turso_error(TimeoutError("timeout")))
+        self.assertEqual(main._parse_turso_result({"results": [{"type": "ok", "response": None}]}), None)
+        with self.assertRaises(RuntimeError):
+            main._parse_turso_result({"results": [{"type": "error", "error": None}]})
+        self.assertFalse(main._is_idempotent_sql("INSERT INTO users (name) VALUES (?)"))
+        self.assertTrue(main._is_idempotent_sql("SELECT id FROM users"))
+
+        attempts = {"n": 0}
+        class _FailOpener:
+            def open(self, req, timeout=10):
+                attempts["n"] += 1
+                raise TimeoutError("simulated timeout")
+
+        with mock.patch.object(main, "_turso_configured", return_value=True), \
+             mock.patch.object(main, "TURSO_URL", "https://db.example"), \
+             mock.patch.object(main, "TURSO_TOKEN", "tok"), \
+             mock.patch.object(main.urllib.request, "build_opener", return_value=_FailOpener()):
+            with self.assertRaises(TimeoutError):
+                main.db_query("INSERT INTO users (name) VALUES (?)", ("a",))
+        self.assertEqual(attempts["n"], 1)
+
+    def test_ensure_auth_db_ready_fails_fast_during_cooldown(self):
+        from unittest import mock
+
+        fake_backend = ("turso", "https://cooldown-test.invalid")
+        with mock.patch.object(main, "_db_backend_key", return_value=fake_backend), \
+             mock.patch.object(main, "init_auth_db", side_effect=RuntimeError("turso waking")) as init_mock:
+            main._AUTH_DB_READY_BACKENDS.discard(fake_backend)
+            main._AUTH_DB_INIT_RETRY_AT.pop(fake_backend, None)
+            with self.assertRaises(RuntimeError):
+                main._ensure_auth_db_ready()
+            with self.assertRaises(RuntimeError):
+                main._ensure_auth_db_ready()
+            self.assertEqual(init_mock.call_count, 1)
+            main._AUTH_DB_INIT_RETRY_AT.pop(fake_backend, None)
+            main._AUTH_DB_LAST_ERR.pop(fake_backend, None)
+
+    def test_client_ip_proxy_hop_and_ipv4_mapped_ssrf_block(self):
+        import ipaddress
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"TRUSTED_PROXY_HOPS": "1"}, clear=False):
+            req = _FakeReq({"X-Forwarded-For": "9.9.9.9, 203.0.113.42"}, client_ip="10.0.0.1")
+            self.assertEqual(main._client_ip(req), "203.0.113.42")
+
+        for addr in ("::ffff:100.64.0.1", "::ffff:127.0.0.1", "::ffff:169.254.169.254"):
+            self.assertTrue(main._is_forbidden_ip(ipaddress.ip_address(addr)), addr)
+
+    def test_valid_jwt_bypasses_stale_pin_and_non_ascii_safe(self):
+        from unittest import mock
+
+        member_tok = "Bearer " + main.make_token(55, "mh", "member")
+        with mock.patch.dict(os.environ, {"APP_PIN": "998877"}, clear=False):
+            # 20 calls with valid JWT + wrong X-App-Pin never trigger 429 pin_try lockout
+            for _ in range(20):
+                self.assertEqual(main.get_caller_tier("wrong-pin", member_tok, "stale_pin_ip"), "member")
+            # Non-ASCII X-App-Pin does not raise TypeError
+            self.assertEqual(main.get_caller_tier("é-pin", "", "non_ascii_ip"), "guest")
+
+    def test_chat_rejects_expired_bearer_token_and_retry_after_inf(self):
+        import asyncio
+        import base64, hashlib, hmac, json, time
+        from unittest import mock
+
+        # Retry-After: inf does not crash, and 400/413/422 return 0 cooldown
+        def _err(code, retry_after=None):
+            e = RuntimeError("err")
+            e.status_code = code
+            e.response = types.SimpleNamespace(
+                status_code=code,
+                headers={"retry-after": str(retry_after)} if retry_after is not None else {},
+            )
+            return e
+
+        self.assertEqual(main._provider_cooldown_for_error(_err(429, "inf")), 60)
+        self.assertEqual(main._provider_cooldown_for_error(_err(400)), 0)
+        self.assertEqual(main._provider_cooldown_for_error(_err(413)), 0)
+        self.assertEqual(main._provider_cooldown_for_error(_err(422)), 0)
+
+        # Expanded secret redaction
+        with mock.patch.dict(os.environ, {"GMAIL_WEBHOOK_URL": "https://script.google.com/macros/s/SECRET/exec"}, clear=False):
+            s = main._sanitize_provider_error(RuntimeError(
+                "Bearer eyJabc.def.ghi ghp_1234567890abcdef _nvapi-ABCDEF1234567890 ?token=xyz999 https://script.google.com/macros/s/SECRET/exec"
+            ))
+            for secret in ("eyJabc.def.ghi", "ghp_1234567890abcdef", "nvapi-ABCDEF1234567890", "xyz999", "SECRET/exec"):
+                self.assertNotIn(secret, s, s)
+
+        # Expired Bearer token returns 401 instead of silent guest downgrade
+        payload = json.dumps({"uid": 9, "eh": "h", "role": "member", "iat": int(time.time()) - 200, "exp": int(time.time()) - 10}).encode()
+        b64 = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+        sig = hmac.new(main.AUTH_SECRET, b64.encode(), hashlib.sha256).hexdigest()
+        with mock.patch.dict(os.environ, {"NVIDIA_API_KEY": "nvapi-unit"}, clear=False):
+            with self.assertRaises(main.HTTPException) as ctx:
+                asyncio.run(main.chat(_make_chat_req("hi"), _FakeReq(client_ip="10.9.9.1"), x_app_pin="", authorization=f"Bearer {b64}.{sig}"))
+            self.assertEqual(ctx.exception.status_code, 401)
+
+    def test_otp_preserved_on_db_outage_and_encrypt_enc_prefix(self):
+        import hashlib, hmac, time
+        from unittest import mock
+
+        # Strings starting with enc:v1: are still encrypted
+        weird = "enc:v1:user-literal"
+        enc = main.encrypt_field(weird)
+        self.assertNotEqual(enc, weird)
+        self.assertEqual(main.decrypt_field(enc), weird)
+
+        email = "retry-user@example.com"
+        e_hash = main.blind_index(email)
+        otp_code = "123456"
+        otp_digest = hmac.new(main.ENC_MASTER_KEY, f"{e_hash}:{otp_code}".encode(), hashlib.sha256).hexdigest()
+        main.OTP_STORE[e_hash] = {"digest": otp_digest, "expires": time.time() + 300, "attempts": 0}
+        req_obj = types.SimpleNamespace(email=email, otp=otp_code, name="Retry") if main.BaseModel is object else main.VerifyOtpRequest(email=email, otp=otp_code, name="Retry")
+        with mock.patch.object(main, "_ensure_auth_db_ready", side_effect=RuntimeError("db down")):
+            with self.assertRaises(main.HTTPException) as ctx:
+                main.auth_verify_otp(req_obj, _FakeReq(client_ip="10.9.8.7"))
+            self.assertEqual(ctx.exception.status_code, 503)
+        self.assertIn(e_hash, main.OTP_STORE)
+        main.OTP_STORE.pop(e_hash, None)
+
+    def test_threads_sync_hard_413_and_pooled_client_rebuild(self):
+        import asyncio
+        from unittest import mock
+
+        tok = "Bearer " + main.make_token(91, "eh91", "member")
+        huge_msgs = [{"role": "user", "content": "a" * 15_000} for _ in range(30)]
+        with self.assertRaises(main.HTTPException) as ctx:
+            asyncio.run(main.api_sync_threads(
+                _FakeReq({"Authorization": tok}, json_body={"threads": [{"id": "big", "title": "Big", "messages": huge_msgs}]}),
+                _FakeBgTasks(),
+            ))
+        self.assertEqual(ctx.exception.status_code, 413)
+
+        # get_async_pooled_client rebuilds when SHARED_HTTP_CLIENT is closed
+        fake_http_1 = types.SimpleNamespace(is_closed=False)
+        fake_http_2 = types.SimpleNamespace(is_closed=False)
+
+        class _FakeClient:
+            def __init__(self, **kw):
+                self.http_client = kw.get("http_client")
+            def with_options(self, **kw):
+                return self
+
+        orig_shared = main.SHARED_HTTP_CLIENT
+        orig_pool = dict(main.ASYNC_CLIENT_POOL)
+        try:
+            main.ASYNC_CLIENT_POOL.clear()
+            main.SHARED_HTTP_CLIENT = fake_http_1
+            with mock.patch.object(main, "AsyncOpenAI", _FakeClient), \
+                 mock.patch.object(main, "_build_shared_http_client", return_value=fake_http_2):
+                c1 = main.get_async_pooled_client("https://api.example/v1", "k1")
+                self.assertIs(c1.http_client, fake_http_1)
+                fake_http_1.is_closed = True
+                c2 = main.get_async_pooled_client("https://api.example/v1", "k1")
+                self.assertIs(c2.http_client, fake_http_2)
+        finally:
+            main.SHARED_HTTP_CLIENT = orig_shared
+            main.ASYNC_CLIENT_POOL.clear()
+            main.ASYNC_CLIENT_POOL.update(orig_pool)
+
+    def test_migrate_script_https_enforcement_and_email_hash_check(self):
+        import sqlite3
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+        import migrate_auth_secret as mig
+
+        with self.assertRaises(ValueError):
+            mig._open_turso_runner("http://insecure.example.com", "tok")
+
+        old_s = "old-secret-for-hash-check"
+        new_s = "new-strong-secret-0123456789abcdef-hashcheck"
+        dek = "dek-h"
+        new_key = mig.derive_master_key(dek, new_s)
+        with tempfile.TemporaryDirectory() as td:
+            db_path = os.path.join(td, "stale_hash.db")
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT, email_hash TEXT, history_json TEXT, files_json TEXT, memory_text TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO users VALUES (1, ?, ?, ?, ?, ?, ?)",
+                (
+                    mig.encrypt_v1("Bob", new_key),
+                    mig.encrypt_v1("bob@example.com", new_key),
+                    "stale-wrong-hash",
+                    mig.encrypt_v1("[]", new_key),
+                    mig.encrypt_v1("{}", new_key),
+                    mig.encrypt_v1("", new_key),
+                ),
+            )
+            conn.commit()
+            conn.close()
+            q, close = mig._open_sqlite_runner(mig.Path(db_path))
+            try:
+                dry = mig.run_migration(q, old_s, new_s, dek, mode="dry-run")
+                self.assertEqual(dry["unreadable_ids"], [1])
+            finally:
+                close()
+
+    @unittest.skipIf(main.httpx is None or main.BaseModel is object, "Real CI dependencies not installed (stub mode)")
+    def test_ci_real_http_client_and_openai_contract(self):
+        import asyncio
+
+        async def _check():
+            async with main.lifespan(main.app):
+                client = main.get_shared_http_client()
+                self.assertIsNotNone(client)
+                self.assertFalse(client.is_closed)
+                oa = main.get_async_pooled_client("https://api.groq.com/openai/v1", "gsk_ci_dummy", timeout=8.0)
+                self.assertIsNotNone(oa)
+
+        asyncio.run(_check())
+        self.assertTrue(main._is_transient_turso_error(main.httpx.ReadTimeout("slow")))
+        self.assertEqual(main._provider_cooldown_for_error(main.httpx.ReadTimeout("slow")), 45)
 
 
 if __name__ == "__main__":

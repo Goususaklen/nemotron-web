@@ -6,6 +6,7 @@ import importlib.util
 import io
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -13,9 +14,12 @@ import socket
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
+import weakref
 import zipfile
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional, Tuple
@@ -25,6 +29,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from openai import AsyncOpenAI
+try:
+    from openai import APIConnectionError as _OpenAIConnError, APITimeoutError as _OpenAITimeoutError
+except ImportError:
+    _OpenAIConnError = ()  # type: ignore[assignment]
+    _OpenAITimeoutError = ()  # type: ignore[assignment]
 from pydantic import BaseModel
 
 try:
@@ -63,23 +72,50 @@ def _build_shared_http_client():
 SHARED_HTTP_CLIENT: Optional[Any] = None
 
 
+_SHARED_CLIENT_LOOP_REF: Optional[weakref.ReferenceType] = None
+
+
+def _current_running_loop():
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
 def get_shared_http_client():
-    global SHARED_HTTP_CLIENT
-    if SHARED_HTTP_CLIENT is None or getattr(SHARED_HTTP_CLIENT, "is_closed", False):
+    global SHARED_HTTP_CLIENT, _SHARED_CLIENT_LOOP_REF
+    cur_loop = _current_running_loop()
+    bound_loop = _SHARED_CLIENT_LOOP_REF() if _SHARED_CLIENT_LOOP_REF is not None else None
+    loop_changed = (
+        SHARED_HTTP_CLIENT is not None
+        and cur_loop is not None
+        and bound_loop is not cur_loop
+    )
+    if (
+        SHARED_HTTP_CLIENT is None
+        or getattr(SHARED_HTTP_CLIENT, "is_closed", False)
+        or loop_changed
+    ):
         SHARED_HTTP_CLIENT = _build_shared_http_client()
+        _SHARED_CLIENT_LOOP_REF = weakref.ref(cur_loop) if cur_loop is not None else None
+        ASYNC_CLIENT_POOL.clear()
     return SHARED_HTTP_CLIENT
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global SHARED_HTTP_CLIENT
+    global SHARED_HTTP_CLIENT, _SHARED_CLIENT_LOOP_REF
+    ASYNC_CLIENT_POOL.clear()
     SHARED_HTTP_CLIENT = _build_shared_http_client()
+    cur_loop = _current_running_loop()
+    _SHARED_CLIENT_LOOP_REF = weakref.ref(cur_loop) if cur_loop is not None else None
     try:
         yield
     finally:
         if SHARED_HTTP_CLIENT is not None and not getattr(SHARED_HTTP_CLIENT, "is_closed", True):
             await SHARED_HTTP_CLIENT.aclose()
         SHARED_HTTP_CLIENT = None
+        _SHARED_CLIENT_LOOP_REF = None
         ASYNC_CLIENT_POOL.clear()
 
 
@@ -127,12 +163,17 @@ def _resolve_auth_secrets() -> Tuple[bytes, Optional[bytes], bytes, Optional[byt
 
     if dedicated:
         if in_prod and len(dedicated) < 32:
-            raise RuntimeError("AUTH_SECRET must be at least 32 characters in production.")
+            raise RuntimeError(
+                "AUTH_SECRET must be at least 32 characters in production. "
+                "Generate one with `openssl rand -hex 32` and update Render Environment "
+                "(set AUTH_SECRET_PREVIOUS during rotation)."
+            )
         primary_raw = dedicated
     elif in_prod:
         raise RuntimeError(
-            "AUTH_SECRET is required in production. Do not rely on APP_PIN or NVIDIA_API_KEY fallbacks. "
-            "Run scripts/migrate_auth_secret.py with AUTH_SECRET_PREVIOUS before switching keys."
+            "AUTH_SECRET is required in production (Render/C7_ENV=production). "
+            "Set a random >=32 char AUTH_SECRET in Render Environment — do not rely on APP_PIN or NVIDIA_API_KEY fallbacks. "
+            "If migrating existing user data, run scripts/migrate_auth_secret.py and set AUTH_SECRET_PREVIOUS temporarily."
         )
     else:
         primary_raw = secrets.token_hex(32)
@@ -143,9 +184,13 @@ def _resolve_auth_secrets() -> Tuple[bytes, Optional[bytes], bytes, Optional[byt
 
     prev_secret: Optional[bytes] = None
     prev_master: Optional[bytes] = None
-    if previous and previous != primary_raw:
-        prev_secret = previous.encode("utf-8")
-        prev_master = hashlib.sha256(dek + prev_secret).digest()
+    if previous:
+        if previous == primary_raw:
+            print("WARNING: AUTH_SECRET_PREVIOUS matches AUTH_SECRET; dual-read rotation disabled.")
+        else:
+            prev_secret = previous.encode("utf-8")
+            prev_master = hashlib.sha256(dek + prev_secret).digest()
+            print("INFO: Dual-read key rotation active (AUTH_SECRET_PREVIOUS configured).")
 
     return primary_secret, prev_secret, primary_master, prev_master
 
@@ -161,8 +206,13 @@ RATE_BUCKET: Dict[str, List[float]] = {}
 OTP_STORE: Dict[str, dict] = {}
 PROVIDER_COOLDOWNS: Dict[str, float] = {}
 ASYNC_CLIENT_POOL: Dict[Tuple[str, str], Any] = {}
-_SQLITE_WAL_READY = False
-_THREADS_TABLE_READY = False
+_SQLITE_WAL_READY_PATHS: set = set()
+_AUTH_DB_READY_BACKENDS: set = set()
+_THREADS_TABLE_READY_BACKENDS: set = set()
+_AUTH_DB_INIT_RETRY_AT: Dict[Any, float] = {}
+_AUTH_DB_LAST_ERR: Dict[Any, str] = {}
+_DB_INIT_LOCK = threading.Lock()
+_OTP_LOCK = threading.Lock()
 
 
 def make_provider_timeout(read_timeout: float, connect_timeout: float = 3.5):
@@ -177,6 +227,7 @@ def make_provider_timeout(read_timeout: float, connect_timeout: float = 3.5):
 
 
 def get_async_pooled_client(base_url: str, api_key: str, timeout: float = 30.0, connect_timeout: float = 3.5):
+    http_client = get_shared_http_client()
     key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
     key = (base_url, key_hash)
     client = ASYNC_CLIENT_POOL.get(key)
@@ -186,7 +237,6 @@ def get_async_pooled_client(base_url: str, api_key: str, timeout: float = 30.0, 
             "api_key": api_key,
             "max_retries": 0,
         }
-        http_client = get_shared_http_client()
         if http_client is not None:
             kwargs["http_client"] = http_client
         client = AsyncOpenAI(**kwargs)
@@ -212,8 +262,6 @@ def blind_index_candidates(value: str) -> List[str]:
 def _encrypt_with_key(plaintext: str, master_key: bytes) -> str:
     if plaintext is None:
         plaintext = ""
-    if plaintext.startswith("enc:v1:"):
-        return plaintext
     raw = plaintext.encode("utf-8")
     iv = os.urandom(16)
     enc_key = hmac.new(master_key, b"enc:" + iv, hashlib.sha256).digest()
@@ -255,7 +303,7 @@ def encrypt_field(plaintext: str) -> str:
     return _encrypt_with_key(plaintext, ENC_MASTER_KEY)
 
 
-def decrypt_field(stored: str) -> str:
+def _decrypt_field_opt(stored: str) -> Optional[str]:
     if not stored:
         return ""
     if not stored.startswith("enc:v1:"):
@@ -267,13 +315,20 @@ def decrypt_field(stored: str) -> str:
         legacy_plain = _decrypt_with_key(stored, PREV_ENC_MASTER_KEY)
         if legacy_plain is not None:
             return legacy_plain
-    return ""
+    return None
+
+
+def decrypt_field(stored: str) -> str:
+    plain = _decrypt_field_opt(stored)
+    return "" if plain is None else plain
 
 
 # --- TURSO + LOCAL SQLITE LAYER ---
 def _turso_val(v):
     if v is None:
         return {"type": "null"}
+    if isinstance(v, bool):
+        return {"type": "integer", "value": "1" if v else "0"}
     if isinstance(v, int):
         return {"type": "integer", "value": str(v)}
     if isinstance(v, float):
@@ -289,10 +344,15 @@ def _build_turso_payload(sql: str, params: tuple = ()) -> dict:
 
 
 def _parse_turso_result(res: dict, fetch: str = "none"):
-    first = res["results"][0]
-    if first["type"] == "error":
-        raise RuntimeError(first["error"].get("message", "Turso SQL error"))
-    result = first["response"]["result"]
+    results = res.get("results") if isinstance(res, dict) else None
+    if not results or not isinstance(results[0], dict):
+        raise RuntimeError("Turso returned empty pipeline results")
+    first = results[0]
+    if first.get("type") == "error":
+        err_obj = first.get("error") or {}
+        raise RuntimeError(err_obj.get("message", "Turso SQL error"))
+    resp_obj = first.get("response") or {}
+    result = resp_obj.get("result") or {}
     rows = [[cell.get("value") for cell in row] for row in result.get("rows", [])]
     if fetch == "one":
         return rows[0] if rows else None
@@ -301,32 +361,77 @@ def _parse_turso_result(res: dict, fetch: str = "none"):
     return result.get("last_insert_rowid")
 
 
+def _turso_configured() -> bool:
+    return bool(TURSO_URL and TURSO_TOKEN)
+
+
+def _db_backend_key(sqlite_only: bool = False) -> Tuple[str, str]:
+    if not sqlite_only and _turso_configured():
+        return ("turso", TURSO_URL)
+    return ("sqlite", os.path.abspath(DB_PATH))
+
+
+def _is_idempotent_sql(sql: str) -> bool:
+    head = (sql or "").lstrip().upper()
+    return (
+        head.startswith("SELECT")
+        or head.startswith("CREATE TABLE IF NOT EXISTS")
+        or head.startswith("CREATE UNIQUE INDEX IF NOT EXISTS")
+        or head.startswith("INSERT OR REPLACE")
+    )
+
+
+class _TursoNoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RuntimeError("Turso redirect blocked")
+
+
+def _is_transient_turso_error(exc: Exception) -> bool:
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code >= 500
+    if _OpenAITimeoutError and isinstance(exc, _OpenAITimeoutError):
+        return True
+    if _OpenAIConnError and isinstance(exc, _OpenAIConnError):
+        return True
+    if httpx is not None:
+        resp = getattr(exc, "response", None)
+        if resp is not None:
+            status = getattr(resp, "status_code", 0)
+            if isinstance(status, int) and status > 0:
+                return status >= 500
+        if isinstance(exc, httpx.TimeoutException) or isinstance(exc, httpx.RequestError):
+            return True
+    code = getattr(exc, "code", None)
+    if isinstance(code, int) and code > 0:
+        return code >= 500
+    if isinstance(exc, (TimeoutError, OSError)):
+        return True
+    return False
+
+
 def _open_sqlite() -> sqlite3.Connection:
-    global _SQLITE_WAL_READY
-    conn = sqlite3.connect(DB_PATH, timeout=10.0)
-    if not _SQLITE_WAL_READY:
+    abs_path = os.path.abspath(DB_PATH)
+    parent = os.path.dirname(abs_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    existed = os.path.exists(abs_path)
+    conn = sqlite3.connect(abs_path, timeout=10.0)
+    if not existed:
+        try:
+            os.chmod(abs_path, 0o600)
+        except OSError:
+            pass
+    if abs_path not in _SQLITE_WAL_READY_PATHS:
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
-            _SQLITE_WAL_READY = True
+            _SQLITE_WAL_READY_PATHS.add(abs_path)
         except Exception:
             pass
     return conn
 
 
-def db_query(sql: str, params: tuple = (), fetch: str = "none"):
-    if TURSO_URL and TURSO_TOKEN:
-        body = json.dumps(_build_turso_payload(sql, params)).encode("utf-8")
-        req = urllib.request.Request(
-            f"{TURSO_URL}/v2/pipeline",
-            data=body,
-            headers={"Authorization": f"Bearer {TURSO_TOKEN}", "Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            res = json.loads(resp.read().decode("utf-8"))
-        return _parse_turso_result(res, fetch=fetch)
-
+def _sqlite_query(sql: str, params: tuple = (), fetch: str = "none"):
     conn = _open_sqlite()
     try:
         cur = conn.execute(sql, params)
@@ -342,24 +447,82 @@ def db_query(sql: str, params: tuple = (), fetch: str = "none"):
         conn.close()
 
 
-async def async_db_query(sql: str, params: tuple = (), fetch: str = "none"):
-    if TURSO_URL and TURSO_TOKEN:
-        client = get_shared_http_client()
-        if client is not None:
-            resp = await client.post(
-                f"{TURSO_URL}/v2/pipeline",
-                json=_build_turso_payload(sql, params),
-                headers={"Authorization": f"Bearer {TURSO_TOKEN}", "Content-Type": "application/json"},
-                timeout=make_provider_timeout(10.0, connect_timeout=3.5),
-            )
-            resp.raise_for_status()
-            return _parse_turso_result(resp.json(), fetch=fetch)
-    return await asyncio.to_thread(db_query, sql, params, fetch)
+def _safe_json_loads(raw: Any, fallback: Any):
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except Exception:
+        return fallback
 
 
-def init_auth_db():
-    db_query(
-        """
+def db_query(sql: str, params: tuple = (), fetch: str = "none", allow_sqlite_fallback: bool = False, retry: Optional[bool] = None):
+    if _turso_configured():
+        can_retry = _is_idempotent_sql(sql) if retry is None else bool(retry)
+        body = json.dumps(_build_turso_payload(sql, params)).encode("utf-8")
+        opener = urllib.request.build_opener(_TursoNoRedirectHandler())
+        last_err: Optional[Exception] = None
+        for attempt in range(2 if can_retry else 1):
+            try:
+                req = urllib.request.Request(
+                    f"{TURSO_URL}/v2/pipeline",
+                    data=body,
+                    headers={"Authorization": f"Bearer {TURSO_TOKEN}", "Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=10) as resp:
+                    res = json.loads(resp.read().decode("utf-8"))
+                return _parse_turso_result(res, fetch=fetch)
+            except Exception as exc:
+                last_err = exc
+                if can_retry and attempt == 0 and _is_transient_turso_error(exc):
+                    time.sleep(0.25)
+                    continue
+                break
+        if allow_sqlite_fallback and last_err is not None and _is_transient_turso_error(last_err):
+            print(f"WARNING: Turso unavailable ({type(last_err).__name__}); falling back to local SQLite.")
+            return _sqlite_query(sql, params, fetch=fetch)
+        assert last_err is not None
+        raise last_err
+
+    return _sqlite_query(sql, params, fetch=fetch)
+
+
+async def async_db_query(sql: str, params: tuple = (), fetch: str = "none", allow_sqlite_fallback: bool = False, retry: Optional[bool] = None):
+    if _turso_configured():
+        can_retry = _is_idempotent_sql(sql) if retry is None else bool(retry)
+        last_err: Optional[Exception] = None
+        for attempt in range(2 if can_retry else 1):
+            try:
+                client = get_shared_http_client()
+                if client is None:
+                    return await asyncio.to_thread(db_query, sql, params, fetch, allow_sqlite_fallback, can_retry)
+                resp = await client.post(
+                    f"{TURSO_URL}/v2/pipeline",
+                    json=_build_turso_payload(sql, params),
+                    headers={"Authorization": f"Bearer {TURSO_TOKEN}", "Content-Type": "application/json"},
+                    timeout=make_provider_timeout(10.0, connect_timeout=3.5),
+                    follow_redirects=False,
+                )
+                if 300 <= resp.status_code < 400:
+                    raise RuntimeError("Turso redirect blocked")
+                resp.raise_for_status()
+                return _parse_turso_result(resp.json(), fetch=fetch)
+            except Exception as exc:
+                last_err = exc
+                if can_retry and attempt == 0 and _is_transient_turso_error(exc):
+                    await asyncio.sleep(0.25)
+                    continue
+                break
+        if allow_sqlite_fallback and last_err is not None and _is_transient_turso_error(last_err):
+            print(f"WARNING: Turso unavailable ({type(last_err).__name__}); falling back to local SQLite.")
+            return await asyncio.to_thread(_sqlite_query, sql, params, fetch)
+        assert last_err is not None
+        raise last_err
+    return await asyncio.to_thread(_sqlite_query, sql, params, fetch)
+
+
+_USERS_SCHEMA_SQL = """
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -377,11 +540,42 @@ def init_auth_db():
             created_at REAL
         )
         """
-    )
+
+
+def init_auth_db():
+    backend = _db_backend_key()
+    db_query(_USERS_SCHEMA_SQL)
     try:
         db_query("ALTER TABLE users ADD COLUMN email_hash TEXT DEFAULT ''")
     except Exception:
         pass
+    try:
+        db_query("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_hash ON users(email_hash) WHERE email_hash != ''")
+    except Exception:
+        pass
+    _AUTH_DB_READY_BACKENDS.add(backend)
+    _AUTH_DB_INIT_RETRY_AT.pop(backend, None)
+    _AUTH_DB_LAST_ERR.pop(backend, None)
+
+
+def _ensure_auth_db_ready():
+    backend = _db_backend_key()
+    if backend in _AUTH_DB_READY_BACKENDS:
+        return
+    with _DB_INIT_LOCK:
+        if backend in _AUTH_DB_READY_BACKENDS:
+            return
+        now = time.time()
+        retry_at = _AUTH_DB_INIT_RETRY_AT.get(backend, 0.0)
+        if now < retry_at:
+            err_name = _AUTH_DB_LAST_ERR.get(backend, "DBUnavailable")
+            raise RuntimeError(f"Auth DB initialization cooling down ({err_name})")
+        try:
+            init_auth_db()
+        except Exception as exc:
+            _AUTH_DB_INIT_RETRY_AT[backend] = now + 5.0
+            _AUTH_DB_LAST_ERR[backend] = type(exc).__name__
+            raise exc
 
 
 try:
@@ -390,12 +584,32 @@ except Exception as db_boot_err:
     print("DB init warning:", db_boot_err)
 
 
+def _client_ip(request: Request) -> str:
+    try:
+        hops = max(0, int(os.environ.get("TRUSTED_PROXY_HOPS", "1").strip() or "1"))
+    except ValueError:
+        hops = 1
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if hops > 0 and xff:
+        parts = [p.strip() for p in xff.split(",") if p.strip()]
+        if parts:
+            idx = max(0, len(parts) - hops)
+            return parts[idx]
+    if request.client and request.client.host:
+        return str(request.client.host)
+    return "unknown"
+
+
 # --- SECURITY & TIER HELPERS ---
 def enforce_rate_limit(key: str, max_calls: int, window_sec: int = 60, custom_msg: Optional[str] = None):
     now = time.time()
     if len(RATE_BUCKET) > 500:
         stale = [k for k, ts in RATE_BUCKET.items() if not ts or now - ts[-1] > 600]
         for k in stale:
+            RATE_BUCKET.pop(k, None)
+    if len(RATE_BUCKET) > 5000:
+        oldest = sorted(RATE_BUCKET.items(), key=lambda kv: kv[1][-1] if kv[1] else 0)[: len(RATE_BUCKET) - 4000]
+        for k, _ in oldest:
             RATE_BUCKET.pop(k, None)
     calls = [t for t in RATE_BUCKET.get(key, []) if now - t < window_sec]
     if len(calls) >= max_calls:
@@ -458,15 +672,17 @@ def verify_token(auth_header: Optional[str]) -> Optional[dict]:
 
 
 def get_caller_tier(x_app_pin: Optional[str], authorization: Optional[str], client_id: str = "global") -> str:
+    claims = verify_token(authorization)
+    if claims:
+        if claims.get("role") == "owner":
+            return "owner"
+        return "member"
     app_pin = os.environ.get("APP_PIN", "").strip()
     pin_clean = (x_app_pin or "").strip()
     if app_pin and pin_clean and pin_clean != "guest":
         enforce_rate_limit("pin_try:" + client_id, 12, 300, "Too many PIN attempts. Wait 5 minutes.")
-        if hmac.compare_digest(pin_clean, app_pin):
+        if hmac.compare_digest(pin_clean.encode("utf-8"), app_pin.encode("utf-8")):
             return "owner"
-    claims = verify_token(authorization)
-    if claims:
-        return "owner" if claims.get("role") == "owner" else "member"
     return "guest"
 
 
@@ -587,7 +803,7 @@ def classify_and_route(
 
     last_user_msg = ""
     for m in reversed(messages):
-        if m.get("role") == "user":
+        if isinstance(m, dict) and m.get("role") == "user":
             last_user_msg = str(m.get("content", "")).strip()
             break
     low = last_user_msg.lower()
@@ -701,8 +917,9 @@ async def send_gmail_otp(to_email: str, otp_code: str):
 
 @app.post("/auth/send-otp")
 async def auth_send_otp(req: SendOtpRequest, request: Request):
-    _evict_expired_otps()
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "ip").split(",")[0].strip()
+    with _OTP_LOCK:
+        _evict_expired_otps()
+    client_ip = _client_ip(request)
     enforce_rate_limit("otp_ip:" + client_ip, 8, 300)
 
     email = req.email.strip().lower()
@@ -714,23 +931,27 @@ async def auth_send_otp(req: SendOtpRequest, request: Request):
 
     otp_code = f"{secrets.randbelow(1000000):06d}"
     otp_digest = hmac.new(ENC_MASTER_KEY, f"{e_hash}:{otp_code}".encode(), hashlib.sha256).hexdigest()
-    OTP_STORE[e_hash] = {"digest": otp_digest, "expires": time.time() + 300, "attempts": 0}
+    with _OTP_LOCK:
+        OTP_STORE[e_hash] = {"digest": otp_digest, "expires": time.time() + 300, "attempts": 0}
 
     try:
         await send_gmail_otp(email, otp_code)
     except HTTPException:
+        with _OTP_LOCK:
+            OTP_STORE.pop(e_hash, None)
         raise
     except Exception as e:
-        OTP_STORE.pop(e_hash, None)
-        raise HTTPException(status_code=502, detail=f"Failed to send OTP email: {e}")
+        with _OTP_LOCK:
+            OTP_STORE.pop(e_hash, None)
+        print("auth_send_otp relay error:", type(e).__name__)
+        raise HTTPException(status_code=502, detail="Failed to send OTP email. Please try again later.")
 
     return {"ok": True, "message": "6-digit OTP sent to your Gmail."}
 
 
 @app.post("/auth/verify-otp")
 def auth_verify_otp(req: VerifyOtpRequest, request: Request):
-    _evict_expired_otps()
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "ip").split(",")[0].strip()
+    client_ip = _client_ip(request)
     enforce_rate_limit("verify_ip:" + client_ip, 15, 300)
 
     email = req.email.strip().lower()
@@ -739,67 +960,78 @@ def auth_verify_otp(req: VerifyOtpRequest, request: Request):
         raise HTTPException(status_code=400, detail="Enter the 6-digit code sent to your Gmail.")
 
     e_hash = blind_index(email)
-    record = OTP_STORE.get(e_hash)
-    if not record or time.time() > record["expires"]:
-        OTP_STORE.pop(e_hash, None)
-        raise HTTPException(status_code=401, detail="OTP expired. Request a new code.")
-
-    record["attempts"] += 1
-    if record["attempts"] > 3:
-        OTP_STORE.pop(e_hash, None)
-        raise HTTPException(status_code=429, detail="Too many wrong attempts. Request a new OTP.")
-
     expected_digest = hmac.new(ENC_MASTER_KEY, f"{e_hash}:{otp_clean}".encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(record["digest"], expected_digest):
-        raise HTTPException(status_code=401, detail="Incorrect OTP code.")
+    with _OTP_LOCK:
+        _evict_expired_otps()
+        record = OTP_STORE.get(e_hash)
+        if not record or time.time() > record["expires"]:
+            OTP_STORE.pop(e_hash, None)
+            raise HTTPException(status_code=401, detail="OTP expired. Request a new code.")
 
-    OTP_STORE.pop(e_hash, None)
+        record["attempts"] += 1
+        if record["attempts"] > 3:
+            OTP_STORE.pop(e_hash, None)
+            raise HTTPException(status_code=429, detail="Too many wrong attempts. Request a new OTP.")
 
-    row = None
-    matched_legacy_hash = False
-    for idx_pos, cand_hash in enumerate(blind_index_candidates(email)):
-        row = db_query(
-            "SELECT id, name, email, role, history_json, files_json, memory_text FROM users WHERE email_hash = ?",
-            (cand_hash,),
-            fetch="one",
-        )
-        if row:
-            matched_legacy_hash = idx_pos > 0
-            break
+        if not hmac.compare_digest(record["digest"], expected_digest):
+            raise HTTPException(status_code=401, detail="Incorrect OTP code.")
 
-    owner_email = os.environ.get("OWNER_EMAIL", "").strip().lower()
-    existing_owner = db_query("SELECT id FROM users WHERE role = 'owner' LIMIT 1", fetch="one")
-    is_owner = bool(owner_email and hmac.compare_digest(email, owner_email)) or (not owner_email and not existing_owner)
+        consumed_record = OTP_STORE.pop(e_hash, None)
 
-    if row:
-        uid = int(row[0])
-        name = decrypt_field(row[1]) or email.split("@")[0]
-        db_email = decrypt_field(row[2]) or email
-        role = "owner" if is_owner else row[3]
-        hist_j = decrypt_field(row[4]) or "[]"
-        files_j = decrypt_field(row[5]) or "{}"
-        mem_t = decrypt_field(row[6]) or ""
-        if matched_legacy_hash:
-            # Lazily re-key matched legacy user row to primary AUTH_SECRET
-            db_query(
-                "UPDATE users SET name = ?, email = ?, email_hash = ?, history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
-                (
-                    encrypt_field(name),
-                    encrypt_field(db_email),
-                    e_hash,
-                    encrypt_field(hist_j),
-                    encrypt_field(files_j),
-                    encrypt_field(mem_t),
-                    uid,
-                ),
+    try:
+        _ensure_auth_db_ready()
+        row = None
+        matched_legacy_hash = False
+        for idx_pos, cand_hash in enumerate(blind_index_candidates(email)):
+            row = db_query(
+                "SELECT id, name, email, role, history_json, files_json, memory_text FROM users WHERE email_hash = ?",
+                (cand_hash,),
+                fetch="one",
             )
-    else:
-        name = (req.name or "").strip() or email.split("@")[0].capitalize()
-        db_email = email
-        role = "owner" if is_owner else "member"
-        rand_pw, salt = hash_password(os.urandom(24).hex())
-        uid = int(
-            db_query(
+            if row:
+                matched_legacy_hash = idx_pos > 0
+                break
+
+        owner_email = os.environ.get("OWNER_EMAIL", "").strip().lower()
+        existing_owner = db_query("SELECT id FROM users WHERE role = 'owner' LIMIT 1", fetch="one")
+        is_owner = bool(owner_email and hmac.compare_digest(email.encode("utf-8"), owner_email.encode("utf-8"))) or (not owner_email and not existing_owner)
+
+        if row:
+            uid = int(row[0])
+            dec_fields = [
+                _decrypt_field_opt(row[1]),
+                _decrypt_field_opt(row[2]),
+                _decrypt_field_opt(row[4]),
+                _decrypt_field_opt(row[5]),
+                _decrypt_field_opt(row[6]),
+            ]
+            can_rekey = all(val is not None for val in dec_fields)
+            name = (dec_fields[0] or "") or email.split("@")[0]
+            db_email = (dec_fields[1] or "") or email
+            role = "owner" if is_owner else row[3]
+            hist_j = (dec_fields[2] or "") or "[]"
+            files_j = (dec_fields[3] or "") or "{}"
+            mem_t = dec_fields[4] or ""
+            if matched_legacy_hash and can_rekey:
+                # Lazily re-key matched legacy user row to primary AUTH_SECRET only when all fields decrypt cleanly
+                db_query(
+                    "UPDATE users SET name = ?, email = ?, email_hash = ?, history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
+                    (
+                        encrypt_field(name),
+                        encrypt_field(db_email),
+                        e_hash,
+                        encrypt_field(hist_j),
+                        encrypt_field(files_j),
+                        encrypt_field(mem_t),
+                        uid,
+                    ),
+                )
+        else:
+            name = (req.name or "").strip() or email.split("@")[0].capitalize()
+            db_email = email
+            role = "owner" if is_owner else "member"
+            rand_pw, salt = hash_password(os.urandom(24).hex())
+            inserted_id = db_query(
                 "INSERT INTO users (name, email, email_hash, pw_hash, salt, role, history_json, files_json, memory_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     encrypt_field(name),
@@ -813,32 +1045,53 @@ def auth_verify_otp(req: VerifyOtpRequest, request: Request):
                     encrypt_field(""),
                     time.time(),
                 ),
+                retry=False,
             )
-        )
-        hist_j, files_j, mem_t = "[]", "{}", ""
+            if inserted_id is None:
+                raise RuntimeError("Database did not return a user ID.")
+            uid = int(inserted_id)
+            hist_j, files_j, mem_t = "[]", "{}", ""
+    except HTTPException:
+        raise
+    except Exception as db_err:
+        if consumed_record is not None and time.time() <= consumed_record.get("expires", 0):
+            with _OTP_LOCK:
+                OTP_STORE.setdefault(e_hash, consumed_record)
+        print("auth_verify_otp DB error:", type(db_err).__name__)
+        raise HTTPException(status_code=503, detail="Account database temporarily unavailable. Please retry in a moment.")
 
     token = make_token(uid, e_hash, role)
     return {
         "token": token,
         "user": {"id": uid, "name": name, "email": db_email, "role": role},
         "sync": {
-            "history": json.loads(hist_j),
-            "files": json.loads(files_j),
+            "history": _safe_json_loads(hist_j, []),
+            "files": _safe_json_loads(files_j, {}),
             "memory": mem_t,
         },
     }
 
 
 @app.get("/auth/me")
-def auth_me(authorization: Optional[str] = Header(default="")):
+def auth_me(request: Request, authorization: Optional[str] = Header(default="")):
+    enforce_rate_limit("auth_me:" + _client_ip(request), 60, 60)
     claims = verify_token(authorization)
     if not claims:
         raise HTTPException(status_code=401, detail="Session expired or invalid.")
-    row = db_query(
-        "SELECT id, name, email, role, history_json, files_json, memory_text FROM users WHERE id = ?",
-        (int(claims["uid"]),),
-        fetch="one",
-    )
+    try:
+        uid = int(claims["uid"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Session expired or invalid.")
+    try:
+        _ensure_auth_db_ready()
+        row = db_query(
+            "SELECT id, name, email, role, history_json, files_json, memory_text FROM users WHERE id = ?",
+            (uid,),
+            fetch="one",
+        )
+    except Exception as db_err:
+        print("auth_me DB error:", type(db_err).__name__)
+        raise HTTPException(status_code=503, detail="Account database temporarily unavailable.")
     if not row:
         raise HTTPException(status_code=404, detail="User not found.")
     return {
@@ -849,8 +1102,8 @@ def auth_me(authorization: Optional[str] = Header(default="")):
             "role": row[3],
         },
         "sync": {
-            "history": json.loads(decrypt_field(row[4]) or "[]"),
-            "files": json.loads(decrypt_field(row[5]) or "{}"),
+            "history": _safe_json_loads(decrypt_field(row[4]) or "[]", []),
+            "files": _safe_json_loads(decrypt_field(row[5]) or "{}", {}),
             "memory": decrypt_field(row[6]) or "",
         },
     }
@@ -870,22 +1123,28 @@ async def _persist_auth_sync(uid: int, hist_payload: Any, files_payload: Dict[st
             (enc_hist, enc_files, enc_mem, uid),
         )
     except Exception as sync_err:
-        print("Background auth sync warning:", sync_err)
+        print("Background auth sync warning:", type(sync_err).__name__)
 
 
 @app.post("/auth/sync")
 async def auth_sync(
     req: SyncRequest,
+    request: Request,
     background_tasks: BackgroundTasks,
     authorization: Optional[str] = Header(default=""),
 ):
     claims = verify_token(authorization)
     if not claims:
         raise HTTPException(status_code=401, detail="Not logged in.")
+    enforce_rate_limit("auth_sync:" + _client_ip(request), 30, 60)
+    try:
+        uid = int(claims["uid"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Invalid session token.")
     hist_payload = req.history[-40:] if isinstance(req.history, list) else req.history
     background_tasks.add_task(
         _persist_auth_sync,
-        int(claims["uid"]),
+        uid,
         hist_payload,
         dict(req.files),
         req.memory,
@@ -911,6 +1170,8 @@ _MAX_REVERSE_INSPECT_BYTES = 5 * 1024 * 1024
 
 
 def _is_forbidden_ip(ip_obj: Any) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
     return (
         ip_obj.is_loopback
         or ip_obj.is_link_local
@@ -963,7 +1224,7 @@ async def verify_workspace(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     require_signed_in(x_app_pin, authorization, client_ip)
     enforce_rate_limit("verify_ws:" + client_ip, 20, 60)
     engine = verification_engine.IndependentVerificationEngine()
@@ -983,7 +1244,7 @@ async def run_code(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     require_signed_in(x_app_pin, authorization, client_ip)
     enforce_rate_limit("sandbox_run:" + client_ip, 20, 60)
     return await asyncio.to_thread(sandbox_service.execute_build_and_test, req.filename, req.files, True)
@@ -991,7 +1252,7 @@ async def run_code(
 
 @app.post("/export-zip")
 async def export_zip(req: ExportZipRequest, request: Request):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     enforce_rate_limit("export_zip:" + client_ip, 20, 60)
     buf = sandbox_service.build_export_archive(req.files, req.report)
     return StreamingResponse(
@@ -1013,13 +1274,13 @@ async def github_pull(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     require_signed_in(x_app_pin, authorization, client_ip)
     enforce_rate_limit("gh_pull:" + client_ip, 15, 60)
     try:
         return await asyncio.to_thread(sandbox_service.github_pull_repo, req.repo, req.branch, req.token)
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=_sanitize_provider_error(e))
 
 
 @app.post("/github/push")
@@ -1029,12 +1290,13 @@ async def github_push(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     require_owner(x_app_pin, authorization, client_ip)
+    enforce_rate_limit("gh_push:" + client_ip, 15, 60)
     try:
         return await asyncio.to_thread(sandbox_service.github_push_repo, req.repo, req.branch, req.token, req.commit_message, req.files)
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=_sanitize_provider_error(e))
 
 
 @app.get("/nodes")
@@ -1043,7 +1305,7 @@ def list_nodes(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     require_owner(x_app_pin, authorization, client_ip)
     return {"nodes": CONNECTED_NODES}
 
@@ -1055,7 +1317,7 @@ def register_node(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     require_owner(x_app_pin, authorization, client_ip)
     safe_url = _validate_node_url(req.ip_url)
     CONNECTED_NODES[req.name.strip()] = {
@@ -1073,7 +1335,7 @@ def delete_node(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     require_owner(x_app_pin, authorization, client_ip)
     CONNECTED_NODES.pop(name, None)
     return {"ok": True}
@@ -1086,7 +1348,7 @@ async def send_node_cmd(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     require_owner(x_app_pin, authorization, client_ip)
     base_url = _validate_node_url(req.target_url)
     ep = (req.endpoint or "/cmd").strip()
@@ -1119,14 +1381,14 @@ async def send_node_cmd(
     except HTTPException:
         raise
     except Exception as e:
-        return {"ok": False, "response": f"Relay error: {e}"}
+        return {"ok": False, "response": f"Relay error: {_sanitize_provider_error(e)}"}
 
 
 def _clone_repo_sync(url: str) -> Dict[str, str]:
     with tempfile.TemporaryDirectory() as tmpdir:
         proc = subprocess.run(["git", "clone", "--depth", "1", "--", url, tmpdir], capture_output=True, text=True, timeout=20)
         if proc.returncode != 0:
-            raise HTTPException(status_code=400, detail=proc.stderr.strip() or "Clone failed.")
+            raise HTTPException(status_code=400, detail="Clone failed. Check that the repository exists and is public.")
         imported: Dict[str, str] = {}
         for root, dirs, filenames in os.walk(tmpdir):
             dirs[:] = [d for d in dirs if d != ".git"]
@@ -1154,7 +1416,7 @@ async def clone_repo(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     require_signed_in(x_app_pin, authorization, client_ip)
     enforce_rate_limit("clone_repo:" + client_ip, 10, 60)
     url = req.repo_url.strip()
@@ -1170,7 +1432,7 @@ async def reverse_inspect(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     require_signed_in(x_app_pin, authorization, client_ip)
     enforce_rate_limit("rev_inspect:" + client_ip, 15, 60)
     chunks: List[bytes] = []
@@ -1205,19 +1467,89 @@ async def reverse_inspect(
 
 
 # --- AI STREAMING CHAT (V2.1 SMART ROUTER + RESILIENT AUTO-HEAL) ---
+_SECRET_REDACT_RE = re.compile(
+    r"(?:Bearer\s+\S+"
+    r"|eyJ[A-Za-z0-9_\-.]{10,}"
+    r"|github_pat_[A-Za-z0-9_]+"
+    r"|gh[pousr]_[A-Za-z0-9_]{12,}"
+    r"|(?:^|(?<=[^A-Za-z0-9]))(?:nvapi|gsk|sk|AIza)[A-Za-z0-9_\-]{12,})"
+)
+_URL_SECRET_PARAM_RE = re.compile(r"(?i)([?&](?:key|api_key|token|auth|secret)=)[^&\s]+")
+
+
+def _sanitize_provider_error(exc: Exception, max_len: int = 180) -> str:
+    msg = f"{type(exc).__name__}: {exc}"
+    for env_key in (
+        "NVIDIA_API_KEY",
+        "GROQ_API_KEY",
+        "GEMINI_API_KEY",
+        "TURSO_AUTH_TOKEN",
+        "GMAIL_WEBHOOK_URL",
+        "AUTH_SECRET",
+        "AUTH_SECRET_PREVIOUS",
+        "DATA_ENCRYPTION_KEY",
+        "APP_PIN",
+    ):
+        val = os.environ.get(env_key, "").strip()
+        if val and len(val) >= 6:
+            msg = msg.replace(val, "[REDACTED]")
+    msg = _URL_SECRET_PARAM_RE.sub(r"\1[REDACTED]", msg)
+    msg = _SECRET_REDACT_RE.sub("[REDACTED]", msg)
+    msg = re.sub(r"\s+", " ", msg).strip()
+    if len(msg) > max_len:
+        return msg[: max_len - 3] + "..."
+    return msg
+
+
+def _provider_cooldown_for_error(exc: Exception) -> int:
+    status_code = getattr(exc, "status_code", None)
+    resp = getattr(exc, "response", None)
+    if status_code is None and resp is not None:
+        status_code = getattr(resp, "status_code", None)
+
+    if status_code in (400, 413, 422):
+        return 0
+    if status_code == 429:
+        retry_after = None
+        if resp is not None and getattr(resp, "headers", None):
+            retry_after = resp.headers.get("retry-after") or resp.headers.get("Retry-After")
+        if retry_after:
+            try:
+                parsed = float(retry_after)
+                if math.isfinite(parsed):
+                    return max(15, min(180, int(parsed)))
+            except (ValueError, OverflowError):
+                pass
+        return 60
+    if status_code in (401, 403):
+        return 300
+    if isinstance(status_code, int) and status_code >= 500:
+        return 45
+    if isinstance(exc, asyncio.TimeoutError):
+        return 45
+    if _OpenAITimeoutError and isinstance(exc, _OpenAITimeoutError):
+        return 45
+    if _OpenAIConnError and isinstance(exc, _OpenAIConnError):
+        return 45
+    if httpx is not None and isinstance(exc, (httpx.TimeoutException, httpx.TransportError)):
+        return 45
+    return 120
+
+
 @app.get("/debug/providers")
 def debug_providers(
     request: Request,
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     require_owner(x_app_pin, authorization, client_ip)
+    now = time.time()
     return {
         "nvidia": bool(os.environ.get("NVIDIA_API_KEY", "").strip()),
         "groq": bool(os.environ.get("GROQ_API_KEY", "").strip()),
         "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
-        "cooling_down": list(PROVIDER_COOLDOWNS.keys()),
+        "cooling_down": [m for m, exp in PROVIDER_COOLDOWNS.items() if now < exp],
     }
 
 @app.post("/chat")
@@ -1227,8 +1559,10 @@ async def chat(
     x_app_pin: Optional[str] = Header(default=""),
     authorization: Optional[str] = Header(default=""),
 ):
-    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    client_ip = _client_ip(request)
     tier = get_caller_tier(x_app_pin, authorization, client_ip)
+    if (authorization or "").strip() and tier == "guest":
+        raise HTTPException(status_code=401, detail="Session expired or invalid.")
     is_guest = tier == "guest"
     has_image = bool(req.image_b64 and req.image_b64.startswith("data:image/"))
 
@@ -1252,6 +1586,8 @@ async def chat(
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not (api_key or groq_key or gemini_key):
         raise HTTPException(status_code=500, detail="No AI API key configured in Render Environment.")
+    if not req.messages and not has_image:
+        raise HTTPException(status_code=400, detail="Message list cannot be empty.")
 
     mode, route_reason = classify_and_route(req.model_mode, req.messages, has_image, is_guest, req.files)
 
@@ -1294,8 +1630,8 @@ async def chat(
                 "  * PPT Presentation: build_deck.py using python-pptx (16:9 widescreen) saving presentation.pptx.\n"
                 "  * PDF Document: build_pdf.py using fpdf2 saving document.pdf.\n"
                 "  * Python / ESP32: clean code (solder-free wiring for ESP32) plus requirements.txt if external libraries are used.\n"
-                "- Never claim unit tests succeeded before sandbox execution runs; briefly list 2 or 3 optional improvements at the end."
-"- Whenever generating Python modules, always emit two separate test suites alongside the source file: `generated_tests/test_app.py` (basic usage checks) and `verification_tests/test_verify.py` (strict independent edge-case and boundary tests using `unittest`, without importing `os.environ` or `subprocess`).\n"
+                "- Never claim unit tests succeeded before sandbox execution runs; briefly list 2 or 3 optional improvements at the end.\n"
+                "- Whenever generating Python modules, always emit two separate test suites alongside the source file: `generated_tests/test_app.py` (basic usage checks) and `verification_tests/test_verify.py` (strict independent edge-case and boundary tests using `unittest`, without importing `os.environ` or `subprocess`).\n"
             )
         else:
             style_block = (
@@ -1411,6 +1747,8 @@ async def chat(
     def _normalize_convo(raw_msgs):
         cleaned = []
         for m in raw_msgs:
+            if not isinstance(m, dict):
+                continue
             role = m.get("role", "user")
             txt = str(m.get("content", "")).strip()
             if not txt:
@@ -1437,6 +1775,7 @@ async def chat(
             cooling = [p for p in raw_providers if not is_provider_healthy(p[1])]
             providers = healthy + cooling
             first_tok_timeout = 16.0 if mode in ("think", "builder") else (12.0 if has_image else 7.5)
+            chunk_timeout = 35.0 if mode in ("think", "builder") else 20.0
 
             for round_idx in range(max_rounds):
                 if round_idx > 0:
@@ -1491,20 +1830,31 @@ async def chat(
                         def _emit_chunk_events(chunk_obj):
                             nonlocal round_answer
                             events = []
-                            if not getattr(chunk_obj, "choices", None):
+                            choices = getattr(chunk_obj, "choices", None)
+                            if not choices:
                                 return events
-                            delta = chunk_obj.choices[0].delta
+                            delta = getattr(choices[0], "delta", None)
+                            if delta is None:
+                                return events
                             reasoning = getattr(delta, "reasoning_content", None)
                             if reasoning and mode in ("think", "builder"):
-                                events.append(json.dumps({"type": "thinking", "text": reasoning}) + "\n")
-                            if delta.content:
-                                round_answer += delta.content
-                                events.append(json.dumps({"type": "answer", "text": delta.content}) + "\n")
+                                events.append(json.dumps({"type": "thinking", "text": str(reasoning)}) + "\n")
+                            content = getattr(delta, "content", None)
+                            if isinstance(content, str) and content:
+                                round_answer += content
+                                events.append(json.dumps({"type": "answer", "text": content}) + "\n")
                             return events
 
                         for ev in _emit_chunk_events(first_chunk):
                             yield ev
-                        async for chunk in stream_iter:
+                        while True:
+                            try:
+                                chunk = await asyncio.wait_for(
+                                    stream_iter.__anext__(),
+                                    timeout=chunk_timeout,
+                                )
+                            except StopAsyncIteration:
+                                break
                             for ev in _emit_chunk_events(chunk):
                                 yield ev
 
@@ -1517,7 +1867,7 @@ async def chat(
                                 fast_client.chat.completions.create(**kwargs),
                                 timeout=9.0,
                             )
-                            if sync_resp.choices and sync_resp.choices[0].message:
+                            if getattr(sync_resp, "choices", None) and getattr(sync_resp.choices[0], "message", None):
                                 txt = sync_resp.choices[0].message.content or ""
                                 if txt.strip():
                                     round_answer = txt
@@ -1532,15 +1882,15 @@ async def chat(
                         all_errs.append(f"{p_model}: empty stream")
                         continue
                     except Exception as pe:
-                        is_timeout = isinstance(pe, asyncio.TimeoutError) or (
-                            httpx is not None and isinstance(pe, httpx.TimeoutException)
-                        )
-                        mark_provider_unhealthy(p_model, 60 if is_timeout else 120)
-                        all_errs.append(f"{p_model}: {pe}")
+                        cooldown_sec = _provider_cooldown_for_error(pe)
+                        if cooldown_sec > 0:
+                            mark_provider_unhealthy(p_model, cooldown_sec)
+                        safe_err = _sanitize_provider_error(pe)
+                        all_errs.append(f"{p_model}: {safe_err}")
                         if round_answer.strip():
                             yield json.dumps({
                                 "type": "error",
-                                "text": f"Stream interrupted on {short_model}: {pe}",
+                                "text": f"Stream interrupted on {short_model}: {safe_err}",
                             }) + "\n"
                             return
                         continue
@@ -1665,7 +2015,7 @@ async def chat(
                     }
                 )
         except Exception as fatal_gen_err:
-            yield json.dumps({"type": "error", "text": f"Stream Error ({type(fatal_gen_err).__name__}): {fatal_gen_err}"}) + "\n"
+            yield json.dumps({"type": "error", "text": f"Stream Error: {_sanitize_provider_error(fatal_gen_err)}"}) + "\n"
 
         if mode == "builder" and _c7_files_emitted == 0 and not has_image:
             _ans_low = locals().get("round_answer", "").lower()
@@ -1688,52 +2038,53 @@ import time as _c7_time
 from urllib import request as _c7_urlreq
 from fastapi import Request as _C7SyncRequest
 
-def _c7_threads_db(sql: str, params: tuple = ()):
-    rows = db_query(sql, params, fetch="all")
-    return rows if isinstance(rows, list) else []
+_THREADS_SCHEMA_SQL = (
+    "CREATE TABLE IF NOT EXISTS user_threads ("
+    "user_key TEXT PRIMARY KEY, "
+    "threads_json TEXT NOT NULL, "
+    "updated_at INTEGER NOT NULL)"
+)
 
 
-async def _c7_threads_db_async(sql: str, params: tuple = (), fetch: str = "all"):
-    return await async_db_query(sql, params, fetch=fetch)
+async def _c7_threads_db_async(sql: str, params: tuple = (), fetch: str = "all", allow_sqlite_fallback: bool = True):
+    return await async_db_query(sql, params, fetch=fetch, allow_sqlite_fallback=allow_sqlite_fallback)
 
 
-def _c7_ensure_threads_table():
-    global _THREADS_TABLE_READY
-    if _THREADS_TABLE_READY:
+async def _c7_ensure_threads_table_async(sqlite_only: bool = False):
+    backend = _db_backend_key(sqlite_only=sqlite_only)
+    if backend in _THREADS_TABLE_READY_BACKENDS:
         return
-    _c7_threads_db(
-        "CREATE TABLE IF NOT EXISTS user_threads ("
-        "user_key TEXT PRIMARY KEY, "
-        "threads_json TEXT NOT NULL, "
-        "updated_at INTEGER NOT NULL)"
-    )
-    _THREADS_TABLE_READY = True
-
-
-async def _c7_ensure_threads_table_async():
-    global _THREADS_TABLE_READY
-    if _THREADS_TABLE_READY:
-        return
-    await _c7_threads_db_async(
-        "CREATE TABLE IF NOT EXISTS user_threads ("
-        "user_key TEXT PRIMARY KEY, "
-        "threads_json TEXT NOT NULL, "
-        "updated_at INTEGER NOT NULL)",
-        fetch="none",
-    )
-    _THREADS_TABLE_READY = True
+    if sqlite_only:
+        await asyncio.to_thread(_sqlite_query, _THREADS_SCHEMA_SQL, (), "none")
+    else:
+        await _c7_threads_db_async(_THREADS_SCHEMA_SQL, fetch="none", allow_sqlite_fallback=False)
+    _THREADS_TABLE_READY_BACKENDS.add(backend)
 
 
 async def _persist_threads_sync(ukey: str, raw: str, now_ms: int):
     try:
-        await _c7_ensure_threads_table_async()
-        await _c7_threads_db_async(
-            "INSERT OR REPLACE INTO user_threads (user_key, threads_json, updated_at) VALUES (?, ?, ?)",
-            (ukey, raw, now_ms),
-            fetch="none",
-        )
+        stored = await asyncio.to_thread(encrypt_field, raw)
+        try:
+            await _c7_ensure_threads_table_async(sqlite_only=False)
+            await _c7_threads_db_async(
+                "INSERT OR REPLACE INTO user_threads (user_key, threads_json, updated_at) VALUES (?, ?, ?)",
+                (ukey, stored, now_ms),
+                fetch="none",
+                allow_sqlite_fallback=False,
+            )
+        except Exception as primary_err:
+            if not _turso_configured() or not _is_transient_turso_error(primary_err):
+                raise primary_err
+            print(f"WARNING: Turso thread sync failed ({type(primary_err).__name__}); caching in local SQLite.")
+            await _c7_ensure_threads_table_async(sqlite_only=True)
+            await asyncio.to_thread(
+                _sqlite_query,
+                "INSERT OR REPLACE INTO user_threads (user_key, threads_json, updated_at) VALUES (?, ?, ?)",
+                (ukey, stored, now_ms),
+                "none",
+            )
     except Exception as threads_err:
-        print("Background thread sync warning:", threads_err)
+        print("Background thread sync warning:", type(threads_err).__name__)
 
 
 def _c7_sync_user_key(request: _C7SyncRequest) -> str:
@@ -1754,46 +2105,94 @@ def _c7_sync_user_key(request: _C7SyncRequest) -> str:
 
 @app.get("/api/threads")
 async def api_get_threads(request: _C7SyncRequest):
+    enforce_rate_limit("threads_get:" + _client_ip(request), 40, 60)
     ukey = _c7_sync_user_key(request)
-    await _c7_ensure_threads_table_async()
-    rows = await _c7_threads_db_async(
-        "SELECT threads_json, updated_at FROM user_threads WHERE user_key = ?",
-        (ukey,),
-        fetch="all",
-    )
+    rows = None
+    degraded = False
+    try:
+        await _c7_ensure_threads_table_async(sqlite_only=False)
+        rows = await _c7_threads_db_async(
+            "SELECT threads_json, updated_at FROM user_threads WHERE user_key = ?",
+            (ukey,),
+            fetch="all",
+            allow_sqlite_fallback=False,
+        )
+    except Exception as primary_err:
+        if _turso_configured() and _is_transient_turso_error(primary_err):
+            print(f"WARNING: Turso thread read failed ({type(primary_err).__name__}); checking local SQLite fallback.")
+            degraded = True
+            try:
+                await _c7_ensure_threads_table_async(sqlite_only=True)
+                rows = await asyncio.to_thread(
+                    _sqlite_query,
+                    "SELECT threads_json, updated_at FROM user_threads WHERE user_key = ?",
+                    (ukey,),
+                    "all",
+                )
+            except Exception:
+                rows = None
+        if not rows:
+            raise HTTPException(status_code=503, detail="Cloud chat sync temporarily unavailable.")
     if not rows or not rows[0][0]:
         return {"threads": [], "updated_at": 0}
+    decoded_raw = decrypt_field(rows[0][0])
+    threads = _safe_json_loads(decoded_raw, [])
     try:
-        threads = _c7_json.loads(rows[0][0])
-    except Exception:
-        threads = []
-    return {
+        updated_at = int(rows[0][1] or 0)
+    except (TypeError, ValueError):
+        updated_at = 0
+    out: Dict[str, Any] = {
         "threads": threads if isinstance(threads, list) else [],
-        "updated_at": int(rows[0][1] or 0),
+        "updated_at": updated_at,
     }
+    if degraded:
+        out["degraded"] = True
+    return out
 
 
 @app.post("/api/threads/sync")
 async def api_sync_threads(request: _C7SyncRequest, background_tasks: BackgroundTasks):
     ukey = _c7_sync_user_key(request)
-    body = await request.json()
+    enforce_rate_limit("threads_sync:" + ukey, 20, 60)
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload.")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Payload must be a JSON object.")
     threads = body.get("threads", [])
     if not isinstance(threads, list):
         raise HTTPException(status_code=400, detail="threads must be a list")
     trimmed = []
     for t in threads[:30]:
         if isinstance(t, dict) and isinstance(t.get("messages"), list):
+            try:
+                updated_at = int(t.get("updatedAt") or 0)
+            except (TypeError, ValueError):
+                updated_at = 0
+            clean_msgs = []
+            for m in t["messages"][-40:]:
+                if isinstance(m, dict):
+                    role = str(m.get("role", "user"))[:16]
+                    content = str(m.get("content", ""))[:16_000]
+                    entry: Dict[str, Any] = {"role": role, "content": content}
+                    img = m.get("image")
+                    if isinstance(img, str) and img.startswith("data:image/") and len(img) <= 120_000:
+                        entry["image"] = img
+                    clean_msgs.append(entry)
             trimmed.append({
                 "id": str(t.get("id", ""))[:64],
                 "title": str(t.get("title", "New Chat"))[:80],
                 "pinned": bool(t.get("pinned", False)),
-                "updatedAt": int(t.get("updatedAt") or 0),
-                "messages": t["messages"][-40:],
+                "updatedAt": updated_at,
+                "messages": clean_msgs,
             })
     raw = _c7_json.dumps(trimmed, ensure_ascii=False)
     if len(raw.encode("utf-8")) > 350_000:
         trimmed = trimmed[:15]
         raw = _c7_json.dumps(trimmed, ensure_ascii=False)
+    if len(raw.encode("utf-8")) > 350_000:
+        raise HTTPException(status_code=413, detail="Thread sync payload exceeds 350 KB limit.")
     now_ms = int(_c7_time.time() * 1000)
     background_tasks.add_task(_persist_threads_sync, ukey, raw, now_ms)
     return {"ok": True, "count": len(trimmed), "updated_at": now_ms}

@@ -19,6 +19,8 @@ import os
 import shutil
 import sqlite3
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -81,8 +83,22 @@ def _open_sqlite_runner(db_path: Path) -> Tuple[Callable, Callable]:
         cur = conn.execute(sql, params)
         if sql.lstrip().upper().startswith("SELECT"):
             return [list(r) for r in cur.fetchall()]
-        conn.commit()
+        if not conn.in_transaction:
+            conn.commit()
         return []
+
+    def begin() -> None:
+        conn.execute("BEGIN")
+
+    def commit() -> None:
+        conn.commit()
+
+    def rollback() -> None:
+        conn.rollback()
+
+    query.begin = begin  # type: ignore[attr-defined]
+    query.commit = commit  # type: ignore[attr-defined]
+    query.rollback = rollback  # type: ignore[attr-defined]
 
     def close() -> None:
         conn.close()
@@ -93,32 +109,73 @@ def _open_sqlite_runner(db_path: Path) -> Tuple[Callable, Callable]:
 def _turso_val(v: Any) -> dict:
     if v is None:
         return {"type": "null"}
+    if isinstance(v, bool):
+        return {"type": "integer", "value": "1" if v else "0"}
     if isinstance(v, int):
         return {"type": "integer", "value": str(v)}
+    if isinstance(v, float):
+        return {"type": "float", "value": v}
     return {"type": "text", "value": str(v)}
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RuntimeError("Turso redirect blocked")
 
 
 def _open_turso_runner(url: str, token: str) -> Tuple[Callable, Callable]:
     base = url.strip().replace("libsql://", "https://").rstrip("/")
+    if not base.startswith("https://"):
+        raise ValueError("TURSO_DATABASE_URL must use https:// or libsql://")
+    opener = urllib.request.build_opener(_NoRedirectHandler())
 
-    def query(sql: str, params: tuple = ()) -> List[list]:
-        stmt: Dict[str, Any] = {"sql": sql}
-        if params:
-            stmt["args"] = [_turso_val(p) for p in params]
+    def _post_pipeline(requests_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         req = urllib.request.Request(
             f"{base}/v2/pipeline",
-            data=json.dumps({"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}).encode("utf-8"),
+            data=json.dumps({"requests": [*requests_list, {"type": "close"}]}).encode("utf-8"),
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        first = data["results"][0]
-        if first["type"] == "error":
-            raise RuntimeError(first["error"].get("message", "Turso SQL error"))
-        rows = first["response"]["result"].get("rows", [])
+        try:
+            with opener.open(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"Turso request failed: HTTP {exc.code}") from None
+        except Exception as exc:
+            raise RuntimeError(f"Turso request failed: {type(exc).__name__}") from None
+        results = data.get("results") if isinstance(data, dict) else None
+        if not results:
+            raise RuntimeError("Turso returned empty pipeline results")
+        return results
+
+    def _stmt(sql: str, params: tuple = ()) -> Dict[str, Any]:
+        stmt: Dict[str, Any] = {"sql": sql}
+        if params:
+            stmt["args"] = [_turso_val(p) for p in params]
+        return {"type": "execute", "stmt": stmt}
+
+    def query(sql: str, params: tuple = ()) -> List[list]:
+        results = _post_pipeline([_stmt(sql, params)])
+        first = results[0] if isinstance(results[0], dict) else {}
+        if first.get("type") == "error":
+            err_obj = first.get("error") or {}
+            raise RuntimeError(err_obj.get("message", "Turso SQL error"))
+        resp_obj = first.get("response") or {}
+        result = resp_obj.get("result") or {}
+        rows = result.get("rows", [])
         return [[cell.get("value") for cell in row] for row in rows]
 
+    def batch_atomic(statements: List[Tuple[str, tuple]]) -> None:
+        pipeline = [_stmt("BEGIN")]
+        pipeline.extend(_stmt(sql, params) for sql, params in statements)
+        pipeline.append(_stmt("COMMIT"))
+        results = _post_pipeline(pipeline)
+        for idx, res in enumerate(results):
+            if not isinstance(res, dict) or res.get("type") == "error":
+                err_obj = (res.get("error") if isinstance(res, dict) else None) or {}
+                raise RuntimeError(f"Turso batch statement {idx} failed: {err_obj.get('message', 'error')}")
+
+    query.batch_atomic = batch_atomic  # type: ignore[attr-defined]
     return query, lambda: None
 
 
@@ -133,6 +190,8 @@ def run_migration(
         raise ValueError(f"Unsupported mode: {mode}")
     if not old_secret or not new_secret:
         raise ValueError("Both OLD_AUTH_SECRET and NEW_AUTH_SECRET are required.")
+    if old_secret == new_secret:
+        raise ValueError("OLD_AUTH_SECRET and NEW_AUTH_SECRET must differ.")
     if mode == "apply" and len(new_secret) < 32:
         raise ValueError("NEW_AUTH_SECRET must be at least 32 characters.")
 
@@ -152,6 +211,8 @@ def run_migration(
     updates: List[tuple] = []
 
     for row in rows:
+        if len(row) != 7:
+            raise RuntimeError(f"Unexpected column count ({len(row)}) while reading users table.")
         uid, name_c, email_c, e_hash, hist_c, files_c, mem_c = row
         fields = [name_c or "", email_c or "", hist_c or "", files_c or "", mem_c or ""]
 
@@ -166,6 +227,10 @@ def run_migration(
 
         dst_plain = [decrypt_v1(val, dst_key) for val in fields]
         if all(p is not None for p in dst_plain):
+            expected_hash = blind_index(dst_plain[1], dst_key) if dst_plain[1] else (e_hash or "")
+            if (e_hash or "") != expected_hash:
+                summary["unreadable_ids"].append(int(uid))
+                continue
             summary["already_on_target"] += 1
             continue
 
@@ -178,23 +243,53 @@ def run_migration(
             )
         return summary
 
-    if mode in ("apply", "rollback"):
-        for upd in updates:
-            query(
-                "UPDATE users SET name = ?, email = ?, email_hash = ?, history_json = ?, files_json = ?, memory_text = ? WHERE id = ?",
-                upd,
-            )
-            # Post-write integrity check (read back without printing plaintext)
-            chk = query(
-                "SELECT name, email, email_hash, history_json, files_json, memory_text FROM users WHERE id = ?",
-                (upd[-1],),
-            )
-            if not chk:
-                raise RuntimeError(f"Post-write check failed for user id={upd[-1]}")
-            for raw_val in (chk[0][0], chk[0][1], chk[0][3], chk[0][4], chk[0][5]):
-                if decrypt_v1(raw_val or "", dst_key) is None:
-                    raise RuntimeError(f"Post-write decryption failed for user id={upd[-1]}")
-            summary["migrated"] += 1
+    if mode in ("apply", "rollback") and updates:
+        update_sql = "UPDATE users SET name = ?, email = ?, email_hash = ?, history_json = ?, files_json = ?, memory_text = ? WHERE id = ?"
+        batch_atomic = getattr(query, "batch_atomic", None)
+        if callable(batch_atomic):
+            batch_atomic([(update_sql, upd) for upd in updates])
+            for upd in updates:
+                chk = query(
+                    "SELECT name, email, email_hash, history_json, files_json, memory_text FROM users WHERE id = ?",
+                    (upd[-1],),
+                )
+                if not chk:
+                    raise RuntimeError(f"Post-write check failed for user id={upd[-1]}")
+                if (chk[0][2] or "") != (upd[2] or ""):
+                    raise RuntimeError(f"Post-write email_hash mismatch for user id={upd[-1]}")
+                for raw_val in (chk[0][0], chk[0][1], chk[0][3], chk[0][4], chk[0][5]):
+                    if decrypt_v1(raw_val or "", dst_key) is None:
+                        raise RuntimeError(f"Post-write decryption failed for user id={upd[-1]}")
+                summary["migrated"] += 1
+        else:
+            tx_begin = getattr(query, "begin", None)
+            tx_commit = getattr(query, "commit", None)
+            tx_rollback = getattr(query, "rollback", None)
+            use_tx = callable(tx_begin) and callable(tx_commit) and callable(tx_rollback)
+            if use_tx:
+                tx_begin()
+            try:
+                for upd in updates:
+                    query(update_sql, upd)
+                    # Post-write integrity check (read back without printing plaintext)
+                    chk = query(
+                        "SELECT name, email, email_hash, history_json, files_json, memory_text FROM users WHERE id = ?",
+                        (upd[-1],),
+                    )
+                    if not chk:
+                        raise RuntimeError(f"Post-write check failed for user id={upd[-1]}")
+                    if (chk[0][2] or "") != (upd[2] or ""):
+                        raise RuntimeError(f"Post-write email_hash mismatch for user id={upd[-1]}")
+                    for raw_val in (chk[0][0], chk[0][1], chk[0][3], chk[0][4], chk[0][5]):
+                        if decrypt_v1(raw_val or "", dst_key) is None:
+                            raise RuntimeError(f"Post-write decryption failed for user id={upd[-1]}")
+                    summary["migrated"] += 1
+                if use_tx:
+                    tx_commit()
+            except Exception:
+                if use_tx:
+                    tx_rollback()
+                raise
 
     return summary
 
@@ -220,7 +315,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 2
         if args.mode in ("apply", "rollback"):
             backup = db_path.with_suffix(db_path.suffix + f".{args.mode}.bak")
-            shutil.copy2(db_path, backup)
+            if backup.exists():
+                backup = db_path.with_suffix(db_path.suffix + f".{args.mode}.{int(time.time())}.bak")
+            src_conn = sqlite3.connect(str(db_path))
+            dst_conn = sqlite3.connect(str(backup))
+            try:
+                src_conn.backup(dst_conn)
+            finally:
+                dst_conn.close()
+                src_conn.close()
+            try:
+                os.chmod(backup, 0o600)
+            except OSError:
+                pass
             print(f"Backup created: {backup}")
         query, close = _open_sqlite_runner(db_path)
     else:
