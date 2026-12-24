@@ -1297,6 +1297,93 @@
       min-width: 0;
     }
     .provider-pill.show { display: inline-flex; }
+
+    /* --- EXPANDABLE VERIFICATION INDICATOR --- */
+    .ver-card {
+      margin: 10px 0 12px 19px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      overflow: hidden;
+      animation: cardPop 0.3s var(--spring) both;
+    }
+    .ver-card.pass { border-color: rgba(52, 211, 153, 0.32); }
+    .ver-card.unverified { border-color: rgba(251, 191, 36, 0.35); }
+    .ver-card.fail { border-color: rgba(248, 113, 113, 0.38); }
+    .ver-toggle {
+      width: 100%;
+      padding: 8px 11px;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .ver-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+    .ver-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .ver-badge.pass { color: var(--emerald); background: rgba(52, 211, 153, 0.12); border: 1px solid rgba(52, 211, 153, 0.32); }
+    .ver-badge.unverified { color: #fbbf24; background: rgba(251, 191, 36, 0.12); border: 1px solid rgba(251, 191, 36, 0.35); }
+    .ver-badge.fail { color: var(--red); background: rgba(248, 113, 113, 0.12); border: 1px solid rgba(248, 113, 113, 0.35); }
+    .ver-meta {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ver-chevron { font-size: 11px; color: var(--muted); transition: transform 0.22s var(--spring); flex-shrink: 0; }
+    .ver-card.open .ver-chevron { transform: rotate(180deg); }
+    .ver-details {
+      display: none;
+      padding: 9px 11px 11px;
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+    .ver-card.open .ver-details { display: block; }
+    .ver-kv { color: var(--muted); margin-bottom: 6px; word-break: break-all; }
+    .ver-notes { margin: 0 0 8px 16px; padding: 0; font-family: var(--sans); font-size: 12px; color: var(--text-dim); line-height: 1.45; }
+    .ver-notes li { margin-bottom: 3px; }
+    .ver-actions { display: flex; justify-content: flex-end; gap: 6px; }
+    .ver-hdr-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      background: transparent;
+    }
+    .ver-hdr-pill.pass { color: var(--emerald); background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.32); }
+    .ver-hdr-pill.unverified { color: #fbbf24; background: rgba(251, 191, 36, 0.12); border-color: rgba(251, 191, 36, 0.35); }
+    .ver-hdr-pill.fail { color: var(--red); background: rgba(248, 113, 113, 0.12); border-color: rgba(248, 113, 113, 0.35); }
+    .confirm-msg { font-size: 13px; color: var(--text-dim); line-height: 1.5; white-space: pre-wrap; }
   </style>
   <meta name="theme-color" content="#141413" />
   <link rel="manifest" href="/manifest.json" />
@@ -1385,7 +1472,7 @@
             <div class="tool-group">
               <button type="button" class="mini-btn" onclick="document.getElementById('imgInput').click()">+ Photo</button>
               <button type="button" class="mini-btn" onclick="document.getElementById('binInput').click()">APK Inspect</button>
-              <button type="button" class="mini-btn on squash-toggle" id="healBtn" onclick="toggleHeal()">Auto-Heal: ON</button>
+              <button type="button" class="mini-btn squash-toggle" id="healBtn" onclick="toggleHeal()">Auto-Heal: OFF</button>
             </div>
             <button type="button" class="send-btn magnetic" id="sendBtn" onclick="onSendOrStopClick()" aria-label="Send">↑</button>
           </div>
@@ -1609,6 +1696,18 @@
     </div>
   </div>
 
+  <!-- IN-PAGE CONFIRM MODAL (WebView-safe) -->
+  <div class="modal-bg" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal-box" style="max-width:380px;">
+      <strong id="confirmModalTitle" style="font-size:14px;">Confirm Action</strong>
+      <div class="confirm-msg" id="confirmModalMsg"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+        <button type="button" class="ws-btn" id="confirmCancelBtn">Cancel</button>
+        <button type="button" class="primary-pill magnetic" id="confirmOkBtn">Run</button>
+      </div>
+    </div>
+  </div>
+
   <input type="file" id="imgInput" accept="image/*" style="display:none" onchange="handleImageUpload(event)" />
   <input type="file" id="binInput" style="display:none" onchange="handleBinaryInspect(event)" />
 
@@ -1783,7 +1882,7 @@
     let memoryText = safeGetStorage("c7_memory", "");
     let activeFile = Object.keys(files)[0] || "main.py";
     let modelMode = safeGetStorage("c7_mode", "vibe");
-    let autoHeal = true;
+    let autoHeal = false;
     let pendingImageB64 = "";
     let lastBuildReport = null;
     const C7_RENDER_WINDOW = 40;
@@ -2658,6 +2757,9 @@
           body.className = "ai-body";
           body.innerHTML = formatMarkdown(m.content);
           ai.appendChild(body);
+          if (m.verification && typeof m.verification === "object") {
+            appendVerificationCard(ai, m.verification);
+          }
           row.appendChild(ai);
           frag.appendChild(row);
         }
@@ -2784,28 +2886,165 @@ window.addEventListener("error", function(e) {
       container.appendChild(div);
     }
 
-    function appendVerificationCard(container, item) {
-      const div = document.createElement("div");
-      const ok = item.status === "PASS";
-      div.className = "exec-card" + (ok ? "" : " fail");
-      div.style.borderLeftColor = ok ? "var(--emerald)" : (item.status === "UNVERIFIED" ? "#fbbf24" : "var(--red)");
-      div.innerHTML =
-        `<div class="exec-hdr" style="display:flex;justify-content:space-between;align-items:center;">` +
-          `<span><strong>Verification: ${escSafe(item.status)}</strong> (${escSafe(item.passed)} passed, ${escSafe(item.failed)} failed, ${escSafe(item.skipped)} skipped • ${escSafe(item.execution_time)}s)</span>` +
-          `<button type="button" class="copy-btn">↓ report.json</button>` +
-        `</div>` +
-        `<div class="exec-out"></div>`;
-      div.querySelector(".exec-out").textContent =
-        `src:${item.source_hash} | test:${item.test_hash} | exit:${item.exit_code} | tampered:${item.tampered}\n${item.reason}`;
-      div.querySelector(".copy-btn").onclick = () => {
-        const blob = new Blob([item.report_json || "{}"], { type: "application/json" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = "verification_report.json";
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    function showConfirmModal(opts = {}) {
+      const modal = document.getElementById("confirmModal");
+      const titleEl = document.getElementById("confirmModalTitle");
+      const msgEl = document.getElementById("confirmModalMsg");
+      const okBtn = document.getElementById("confirmOkBtn");
+      const cancelBtn = document.getElementById("confirmCancelBtn");
+      if (!modal || !titleEl || !msgEl || !okBtn || !cancelBtn) {
+        return Promise.resolve(false);
+      }
+      titleEl.textContent = opts.title || "Confirm Action";
+      msgEl.textContent = opts.message || "Proceed with this action?";
+      okBtn.textContent = opts.confirmLabel || "Confirm";
+      cancelBtn.textContent = opts.cancelLabel || "Cancel";
+      if (opts.triggerEl) applyOriginFromTrigger(modal, ".modal-box", opts.triggerEl);
+      modal.classList.add("open");
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (val) => {
+          if (settled) return;
+          settled = true;
+          modal.classList.remove("open");
+          okBtn.removeEventListener("click", onOk);
+          cancelBtn.removeEventListener("click", onCancel);
+          modal.removeEventListener("click", onBackdrop);
+          document.removeEventListener("keydown", onKey);
+          resolve(val);
+        };
+        const onOk = () => finish(true);
+        const onCancel = () => finish(false);
+        const onBackdrop = (ev) => { if (ev.target === modal) finish(false); };
+        const onKey = (ev) => { if (ev.key === "Escape") finish(false); };
+        okBtn.addEventListener("click", onOk);
+        cancelBtn.addEventListener("click", onCancel);
+        modal.addEventListener("click", onBackdrop);
+        document.addEventListener("keydown", onKey);
+      });
+    }
+
+    function _slimVerificationMeta(item) {
+      if (!item || typeof item !== "object") return null;
+      return {
+        status: String(item.status || "UNVERIFIED"),
+        passed: Number(item.passed || 0),
+        failed: Number(item.failed || 0),
+        skipped: Number(item.skipped || 0),
+        exit_code: item.exit_code ?? -1,
+        execution_time: item.execution_time ?? 0,
+        source_hash: String(item.source_hash || ""),
+        test_hash: String(item.test_hash || ""),
+        tampered: !!item.tampered,
+        static_analysis_ok: !!item.static_analysis_ok,
+        reason: String(item.reason || ""),
+        notes: Array.isArray(item.notes) ? item.notes.slice(0, 12).map(n => String(n)) : [],
       };
+    }
+
+    function appendVerificationCard(container, item) {
+      const status = String(item.status || "UNVERIFIED").toUpperCase();
+      const cls = status === "PASS" ? "pass" : (status === "UNVERIFIED" ? "unverified" : "fail");
+      const badgeLabel = status === "PASS" ? "✓ Verified" : (status === "UNVERIFIED" ? "⚠ Unverified" : "✕ Verification Failed");
+      const div = document.createElement("div");
+      div.className = "ver-card " + cls + (status === "PASS" ? "" : " open");
+
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "ver-toggle";
+      toggleBtn.setAttribute("aria-expanded", status === "PASS" ? "false" : "true");
+
+      const left = document.createElement("span");
+      left.className = "ver-left";
+      const badge = document.createElement("span");
+      badge.className = "ver-badge " + cls;
+      badge.textContent = badgeLabel;
+      const meta = document.createElement("span");
+      meta.className = "ver-meta";
+      const counts = `${item.passed ?? 0} passed · ${item.failed ?? 0} failed · ${item.execution_time ?? 0}s`;
+      meta.textContent = item.tampered ? `${counts} · tampered` : counts;
+      left.appendChild(badge);
+      left.appendChild(meta);
+
+      const chev = document.createElement("span");
+      chev.className = "ver-chevron";
+      chev.textContent = "▾";
+      toggleBtn.appendChild(left);
+      toggleBtn.appendChild(chev);
+
+      const details = document.createElement("div");
+      details.className = "ver-details";
+      const kv = document.createElement("div");
+      kv.className = "ver-kv";
+      const staticLabel = item.static_analysis_ok === false ? "blocked" : (item.static_analysis_ok === true ? "ok" : "n/a");
+      kv.textContent =
+        `src:${item.source_hash || "-"} | test:${item.test_hash || "-"} | exit:${item.exit_code ?? "-"} | static:${staticLabel} | tampered:${!!item.tampered}`;
+      details.appendChild(kv);
+
+      const notesArr = Array.isArray(item.notes) && item.notes.length
+        ? item.notes
+        : (item.reason ? [item.reason] : []);
+      if (notesArr.length) {
+        const ul = document.createElement("ul");
+        ul.className = "ver-notes";
+        notesArr.forEach(n => {
+          const li = document.createElement("li");
+          li.textContent = String(n);
+          ul.appendChild(li);
+        });
+        details.appendChild(ul);
+      }
+
+      if (item.report_json) {
+        const actions = document.createElement("div");
+        actions.className = "ver-actions";
+        const dlBtn = document.createElement("button");
+        dlBtn.type = "button";
+        dlBtn.className = "copy-btn";
+        dlBtn.textContent = "↓ report.json";
+        dlBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          const blob = new Blob([item.report_json || "{}"], { type: "application/json" });
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = "verification_report.json";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        };
+        actions.appendChild(dlBtn);
+        details.appendChild(actions);
+      }
+
+      toggleBtn.onclick = () => {
+        const isOpen = div.classList.toggle("open");
+        toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+      };
+
+      div.appendChild(toggleBtn);
+      div.appendChild(details);
       container.appendChild(div);
+
+      const hdr = container.querySelector(".ai-hdr");
+      if (hdr) {
+        let hdrPill = hdr.querySelector("[data-ver-pill='1']");
+        if (!hdrPill) {
+          hdrPill = document.createElement("button");
+          hdrPill.type = "button";
+          hdrPill.dataset.verPill = "1";
+          const rightSlot = hdr.querySelector(".ai-hdr-right");
+          if (rightSlot) hdr.insertBefore(hdrPill, rightSlot);
+          else hdr.appendChild(hdrPill);
+        }
+        hdrPill.className = "ver-hdr-pill " + cls;
+        hdrPill.textContent = status === "PASS" ? "✓ Verified" : (status === "UNVERIFIED" ? "⚠ Unverified" : "✕ Failed");
+        hdrPill.title = item.reason || ("Verification: " + status);
+        hdrPill.onclick = () => {
+          const isOpen = div.classList.toggle("open");
+          toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+          div.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        };
+      }
+      return div;
     }
 
     function appendExecCard(container, item) {
@@ -2914,6 +3153,7 @@ window.addEventListener("error", function(e) {
       let answeredProvider = "";
       let answeredModel = "";
       let answeredLabel = "";
+      let lastVerificationMeta = null;
 
       function armIdleTimeout(ms = 45000) {
         clearTimeout(_readTimeoutTimer);
@@ -3037,6 +3277,7 @@ window.addEventListener("error", function(e) {
           if (!_chatUserScrolledUp) scrollChatInstant();
         } else if (evt.type === "verification") {
           flushStreamFrame(true);
+          lastVerificationMeta = _slimVerificationMeta(evt);
           appendVerificationCard(aiDiv, evt);
           if (!_chatUserScrolledUp) scrollChatInstant();
         } else if (evt.type === "stream_incomplete") {
@@ -3159,6 +3400,7 @@ window.addEventListener("error", function(e) {
             if (answeredProvider) asstMsg.provider = answeredProvider;
             asstMsg.model = answeredModel || answeredLabel;
           }
+          if (lastVerificationMeta) asstMsg.verification = lastVerificationMeta;
           history.push(asstMsg);
         }
         _persistHistorySafe(history);
@@ -3380,11 +3622,19 @@ window.addEventListener("error", function(e) {
         openLivePreview(files[activeFile], btn);
         return;
       }
+      const okToRun = await showConfirmModal({
+        title: "Run in Isolated Sandbox?",
+        message: `Execute "${activeFile}" and workspace unit tests in the sandbox?\n\nStrict execution timeout (10s) and output-size caps apply.`,
+        confirmLabel: "▶ Run",
+        cancelLabel: "Cancel",
+        triggerEl: btn,
+      });
+      if (!okToRun) return;
       const runTask = async () => {
         terminal.style.color = "#8ab4f8";
         terminal.textContent = "$ Building & testing " + activeFile + " in isolated sandbox...";
         const reqToken = authToken;
-        const res = await fetch("/run", { method: "POST", headers: buildAuthHeaders(true), body: JSON.stringify({ filename: activeFile, files }) });
+        const res = await fetch("/run", { method: "POST", headers: buildAuthHeaders(true), body: JSON.stringify({ filename: activeFile, files, confirmed: true }) });
         if (res.status === 401) handleAuthExpired(undefined, reqToken);
         const data = await res.json().catch(() => ({ detail: "Server busy or restarting (HTTP " + res.status + ")" }));
         if (!res.ok) {
@@ -3398,7 +3648,7 @@ window.addEventListener("error", function(e) {
         if (data.dependencies && data.dependencies.length) lines.push("Dependencies: " + data.dependencies.join(", "));
         if (data.tests && data.tests.total > 0) lines.push("Unit Tests: " + data.tests.passed + "/" + data.tests.total + " passed");
         if (data.logs && data.logs.length) lines.push(data.logs.join("\n"));
-        lines.push("--- Output ---\n" + (data.output || "(No output)"));
+        lines.push("--- Output" + (data.output_truncated ? " (truncated)" : "") + " ---\n" + (data.output || "(No output)"));
         if (data.diagnosis) {
           lines.push("--- Diagnosis ---\n[" + data.diagnosis.error_type + "] " + data.diagnosis.message + "\nHint: " + data.diagnosis.hint);
         }
@@ -3869,12 +4119,19 @@ window.addEventListener("error", function(e) {
           return false;
         }
         const ok = data.verification_status === "PASS";
+        const notes = (data.verification && Array.isArray(data.verification.notes))
+          ? data.verification.notes
+          : (Array.isArray(data.notes) ? data.notes : []);
         terminal.style.color = ok ? "#34d399" : (data.verification_status === "UNVERIFIED" ? "#fbbf24" : "#f87171");
-        terminal.textContent = [
+        const outLines = [
           `=== VERIFICATION: ${data.verification_status} (${data.execution_time}s) ===`,
           `Passed: ${data.passed} | Failed: ${data.failed} | Skipped: ${data.skipped} | Exit: ${data.execution_exit_code}`,
           `Reason: ${data.reason || "N/A"}`
-        ].join("\n");
+        ];
+        if (notes.length) {
+          outLines.push("Notes:\n" + notes.map(n => "  - " + n).join("\n"));
+        }
+        terminal.textContent = outLines.join("\n");
         c7Toast(`Verification: ${data.verification_status}`, ok ? "ok" : "err");
         return ok;
       }, { loadingText: "Verifying...", okText: "✓ Verified", errText: "! Check" });

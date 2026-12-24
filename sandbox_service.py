@@ -5,13 +5,16 @@ import difflib
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import resource
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -22,6 +25,156 @@ from typing import Any, Dict, List, Optional, Tuple
 SANDBOX_RUNNER_URL = os.environ.get("SANDBOX_RUNNER_URL", "").strip().rstrip("/")
 SANDBOX_RUNNER_KEY = os.environ.get("SANDBOX_RUNNER_KEY", "").strip()
 VENV_CACHE_DIR = os.environ.get("C7_VENV_CACHE", "/tmp/c7_venvs")
+
+DEFAULT_EXEC_TIMEOUT_SEC = 10.0
+MAX_EXEC_TIMEOUT_SEC = 10.0
+DEFAULT_TEST_TIMEOUT_SEC = 10.0
+MAX_REMOTE_TIMEOUT_SEC = 25.0
+MAX_CAPTURE_BYTES = 64 * 1024
+MAX_DRAIN_BYTES = MAX_CAPTURE_BYTES * 8
+MAX_REMOTE_RESPONSE_BYTES = 25 * 1024 * 1024
+MAX_OUTPUT_CHARS = 4000
+MAX_TEST_OUTPUT_CHARS = 2500
+MAX_LOG_LINES = 80
+MAX_LOG_LINE_CHARS = 400
+
+
+def _clamp_timeout(value: Optional[float], default: float, maximum: float) -> float:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(parsed) or parsed <= 0.0:
+        return default
+    return min(parsed, maximum)
+
+
+def _cap_text(text: str, limit: int) -> Tuple[str, bool]:
+    if len(text) <= limit:
+        return text, False
+    marker = "\n... [output truncated]"
+    if limit <= len(marker):
+        return text[:limit], True
+    return text[: limit - len(marker)] + marker, True
+
+
+def _cap_logs(logs: List[str]) -> List[str]:
+    capped: List[str] = []
+    for entry in logs[:MAX_LOG_LINES]:
+        line = str(entry)
+        if len(line) > MAX_LOG_LINE_CHARS:
+            line = line[: MAX_LOG_LINE_CHARS - 3] + "..."
+        capped.append(line)
+    if len(logs) > MAX_LOG_LINES:
+        capped.append(f"[logs] ... ({len(logs) - MAX_LOG_LINES} more log line(s) truncated)")
+    return capped
+
+
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    try:
+        if hasattr(os, "killpg") and proc.pid > 0:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+    try:
+        proc.kill()
+    except (ProcessLookupError, OSError):
+        pass
+
+
+def _run_bounded_subprocess(
+    cmd: List[str],
+    cwd: str,
+    env: Dict[str, str],
+    timeout_sec: float,
+    max_capture_bytes: int = MAX_CAPTURE_BYTES,
+) -> Tuple[int, str, str, bool, bool, bool]:
+    """Runs a subprocess with strict wall timeout and byte-capped stdout/stderr capture."""
+    popen_kwargs: Dict[str, Any] = {
+        "cwd": cwd,
+        "env": env,
+        "preexec_fn": _apply_posix_limits,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "start_new_session": True,
+    }
+    try:
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+    except TypeError:
+        popen_kwargs.pop("start_new_session", None)
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+
+    state = {"truncated": False, "flooded": False}
+    state_lock = threading.Lock()
+    buffers: Dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
+
+    def _drain(pipe: Any, key: str) -> None:
+        total_read = 0
+        try:
+            while True:
+                chunk = pipe.read(4096)
+                if not chunk:
+                    break
+                total_read += len(chunk)
+                remaining = max_capture_bytes - len(buffers[key])
+                if remaining > 0:
+                    buffers[key].extend(chunk[:remaining])
+                if len(chunk) > remaining:
+                    with state_lock:
+                        state["truncated"] = True
+                if total_read > MAX_DRAIN_BYTES:
+                    with state_lock:
+                        state["truncated"] = True
+                        state["flooded"] = True
+                    _kill_process_tree(proc)
+                    break
+        except Exception:
+            pass
+        finally:
+            try:
+                pipe.close()
+            except Exception:
+                pass
+
+    threads = [
+        threading.Thread(target=_drain, args=(proc.stdout, "stdout"), daemon=True),
+        threading.Thread(target=_drain, args=(proc.stderr, "stderr"), daemon=True),
+    ]
+    for t in threads:
+        t.start()
+
+    timed_out = False
+    try:
+        returncode = proc.wait(timeout=timeout_sec)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_process_tree(proc)
+        try:
+            proc.wait(timeout=1.5)
+        except Exception:
+            pass
+        returncode = 124
+
+    for t in threads:
+        t.join(timeout=1.0)
+
+    with state_lock:
+        truncated = bool(state["truncated"])
+        flooded = bool(state["flooded"])
+
+    out_text = buffers["stdout"].decode("utf-8", errors="replace")
+    err_text = buffers["stderr"].decode("utf-8", errors="replace")
+    if flooded and not timed_out:
+        returncode = 137 if returncode == 0 else returncode
+    return returncode, out_text, err_text, timed_out, truncated, flooded
+
+
+class _SandboxNoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RuntimeError("Remote sandbox redirect blocked")
 
 
 def _host_pip_allowed() -> bool:
@@ -261,22 +414,35 @@ def _collect_artifacts(tmpdir: str, input_files: Dict[str, str]) -> List[Dict[st
     return artifacts
 
 
-def _run_remote_sandbox(entrypoint: str, files: Dict[str, str], deps: List[str], run_tests: bool) -> Dict[str, Any]:
+def _run_remote_sandbox(
+    entrypoint: str,
+    files: Dict[str, str],
+    deps: List[str],
+    run_tests: bool,
+    timeout_sec: float = DEFAULT_EXEC_TIMEOUT_SEC,
+) -> Dict[str, Any]:
     """Dispatches execution to an isolated external container/microVM runner service."""
+    eff_timeout = _clamp_timeout(timeout_sec, DEFAULT_EXEC_TIMEOUT_SEC, MAX_EXEC_TIMEOUT_SEC)
     payload = json.dumps({
         "language": "python",
         "entrypoint": entrypoint,
         "files": files,
         "dependencies": deps,
         "run_tests": run_tests,
-        "timeout_sec": 12,
+        "timeout_sec": eff_timeout,
+        "max_output_chars": MAX_OUTPUT_CHARS,
     }).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if SANDBOX_RUNNER_KEY:
         headers["Authorization"] = f"Bearer {SANDBOX_RUNNER_KEY}"
     req = urllib.request.Request(f"{SANDBOX_RUNNER_URL}/execute", data=payload, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    opener = urllib.request.build_opener(_SandboxNoRedirectHandler())
+    http_timeout = min(eff_timeout + 10.0, MAX_REMOTE_TIMEOUT_SEC)
+    with opener.open(req, timeout=http_timeout) as resp:
+        raw = resp.read(MAX_REMOTE_RESPONSE_BYTES + 1)
+        if len(raw) > MAX_REMOTE_RESPONSE_BYTES:
+            raise RuntimeError("Remote sandbox response exceeded maximum size cap.")
+        return json.loads(raw.decode("utf-8"))
 
 
 def _canonicalize_relpath(raw_path: str) -> Optional[str]:
@@ -312,11 +478,33 @@ def execute_build_and_test(
     entrypoint: str,
     files: Dict[str, str],
     run_tests: bool = True,
+    confirmed: bool = False,
+    timeout_sec: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Full isolated build, dependency sync, test runner, artifact capture, and diagnostic pipeline."""
     t_start = time.time()
     build_id = f"bld_{int(t_start)}_{os.urandom(3).hex()}"
-    logs: List[str] = [f"[build] Starting {build_id} (entrypoint={entrypoint})"]
+    eff_timeout = _clamp_timeout(timeout_sec, DEFAULT_EXEC_TIMEOUT_SEC, MAX_EXEC_TIMEOUT_SEC)
+    logs: List[str] = [f"[build] Starting {build_id} (entrypoint={entrypoint}, timeout={eff_timeout}s)"]
+
+    # Stage -1: Explicit confirmation check before any code/command execution
+    if confirmed is not True:
+        msg = "Explicit confirmation required before executing sandbox commands (pass confirmed=True)."
+        logs.append(f"[confirm] {msg}")
+        return {
+            "build_id": build_id,
+            "ok": False,
+            "isolation": "confirmation-guard",
+            "confirmation_required": True,
+            "duration_ms": round((time.time() - t_start) * 1000),
+            "dependencies": [],
+            "logs": _cap_logs(logs),
+            "tests": {"passed": 0, "failed": 0, "total": 0, "output": ""},
+            "artifacts": [],
+            "output": msg,
+            "output_truncated": False,
+            "diagnosis": None,
+        }
 
     # Stage 0: Canonicalize workspace paths & entrypoint before any scanning or staging
     canonical_files, path_errors = _canonicalize_workspace_files(files)
@@ -324,7 +512,7 @@ def execute_build_and_test(
     if not path_errors and entrypoint and canon_entry is None:
         path_errors.append(f"Rejected unsafe or invalid entrypoint path: {entrypoint!r}")
     if path_errors or canonical_files is None:
-        err_out = "\n".join(path_errors) or "Invalid workspace paths."
+        err_out, out_trunc = _cap_text("\n".join(path_errors) or "Invalid workspace paths.", MAX_OUTPUT_CHARS)
         logs.extend([f"[path] {m}" for m in path_errors])
         return {
             "build_id": build_id,
@@ -332,10 +520,11 @@ def execute_build_and_test(
             "isolation": "path-security-guard",
             "duration_ms": round((time.time() - t_start) * 1000),
             "dependencies": [],
-            "logs": logs,
+            "logs": _cap_logs(logs),
             "tests": {"passed": 0, "failed": 0, "total": 0, "output": ""},
             "artifacts": [],
             "output": err_out,
+            "output_truncated": out_trunc,
             "diagnosis": None,
         }
     files = canonical_files
@@ -346,16 +535,18 @@ def execute_build_and_test(
     logs.extend([f"[scan] {m}" for m in scan_msgs])
     if not safe:
         diag = diagnose_traceback(scan_msgs[0], files)
+        scan_out, out_trunc = _cap_text("\n".join(scan_msgs), MAX_OUTPUT_CHARS)
         return {
             "build_id": build_id,
             "ok": False,
             "isolation": "ast-security-guard",
             "duration_ms": round((time.time() - t_start) * 1000),
             "dependencies": deps,
-            "logs": logs,
+            "logs": _cap_logs(logs),
             "tests": {"passed": 0, "failed": 0, "total": 0, "output": ""},
             "artifacts": [],
-            "output": "\n".join(scan_msgs),
+            "output": scan_out,
+            "output_truncated": out_trunc,
             "diagnosis": diag,
         }
 
@@ -363,19 +554,23 @@ def execute_build_and_test(
     if SANDBOX_RUNNER_URL:
         logs.append(f"[sandbox] Dispatching to remote isolated runner: {SANDBOX_RUNNER_URL}")
         try:
-            remote = _run_remote_sandbox(entrypoint, files, deps, run_tests)
+            remote = _run_remote_sandbox(entrypoint, files, deps, run_tests, timeout_sec=eff_timeout)
             ok_flag = bool(remote.get("ok"))
-            out_str = str(remote.get("output", ""))
+            out_str, out_trunc = _cap_text(str(remote.get("output", "")), MAX_OUTPUT_CHARS)
+            remote_tests = dict(remote.get("tests") or {"passed": 0, "failed": 0, "total": 0, "output": ""})
+            t_out_capped, t_trunc = _cap_text(str(remote_tests.get("output", "")), MAX_TEST_OUTPUT_CHARS)
+            remote_tests["output"] = t_out_capped
             return {
                 "build_id": remote.get("build_id") or build_id,
                 "ok": ok_flag,
                 "isolation": remote.get("isolation") or "remote-container-sandbox",
                 "duration_ms": remote.get("duration_ms") or round((time.time() - t_start) * 1000),
                 "dependencies": remote.get("dependencies") or deps,
-                "logs": logs + list(remote.get("logs") or []),
-                "tests": remote.get("tests") or {"passed": 0, "failed": 0, "total": 0, "output": ""},
+                "logs": _cap_logs(logs + list(remote.get("logs") or [])),
+                "tests": remote_tests,
                 "artifacts": remote.get("artifacts") or [],
-                "output": out_str[:4000],
+                "output": out_str,
+                "output_truncated": bool(out_trunc or t_trunc or remote.get("output_truncated")),
                 "diagnosis": None if ok_flag else (remote.get("diagnosis") or diagnose_traceback(out_str, files)),
             }
         except Exception as re_err:
@@ -385,7 +580,7 @@ def execute_build_and_test(
     try:
         py_exec = _ensure_cached_venv(deps, logs)
     except Exception as dep_err:
-        err_str = str(dep_err)
+        err_str, out_trunc = _cap_text(str(dep_err), MAX_OUTPUT_CHARS)
         logs.append(f"[error] {err_str}")
         return {
             "build_id": build_id,
@@ -393,10 +588,11 @@ def execute_build_and_test(
             "isolation": "hardened-local-rlimit",
             "duration_ms": round((time.time() - t_start) * 1000),
             "dependencies": deps,
-            "logs": logs,
+            "logs": _cap_logs(logs),
             "tests": {"passed": 0, "failed": 0, "total": 0, "output": ""},
             "artifacts": [],
             "output": err_str,
+            "output_truncated": out_trunc,
             "diagnosis": diagnose_traceback(err_str, files),
         }
 
@@ -417,54 +613,90 @@ def execute_build_and_test(
             "PYTHONUNBUFFERED": "1",
         }
 
+        # Ensure any subdirectory containing test_*.py is an importable Python package before discovery
+        for _root, _dirs, _fnames in os.walk(tmpdir):
+            if _root != tmpdir and any(fn.startswith("test_") and fn.endswith(".py") for fn in _fnames):
+                _init_p = os.path.join(_root, "__init__.py")
+                if not os.path.exists(_init_p):
+                    open(_init_p, "a", encoding="utf-8").close()
+
         # Stage 4: Automated Unit Tests
         test_summary = {"passed": 0, "failed": 0, "total": 0, "output": ""}
         test_files = [f for f in files if os.path.basename(f).startswith("test_") and f.endswith(".py")]
         if run_tests and test_files:
+            test_timeout = _clamp_timeout(eff_timeout, DEFAULT_TEST_TIMEOUT_SEC, MAX_EXEC_TIMEOUT_SEC)
             logs.append(f"[test] Running unittest discovery across {len(test_files)} test file(s)...")
-            t_proc = subprocess.run(
+            t_rc, t_stdout, t_stderr, t_timed_out, t_raw_trunc, t_flooded = _run_bounded_subprocess(
                 [py_exec, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py", "-v"],
                 cwd=tmpdir,
                 env=scrubbed_env,
-                preexec_fn=_apply_posix_limits,
-                capture_output=True,
-                text=True,
-                timeout=10,
+                timeout_sec=test_timeout,
             )
-            t_out = (t_proc.stdout + "\n" + t_proc.stderr).strip()
-            ran_m = re.search(r"Ran (\d+) test", t_out)
-            fail_m = re.search(r"FAILED \((?:failures=(\d+))?(?:,\s*)?(?:errors=(\d+))?\)", t_out)
-            total_t = int(ran_m.group(1)) if ran_m else 0
-            failed_t = (int(fail_m.group(1) or 0) + int(fail_m.group(2) or 0)) if fail_m else (0 if t_proc.returncode == 0 else max(1, total_t))
-            passed_t = max(0, total_t - failed_t)
-            test_summary = {"passed": passed_t, "failed": failed_t, "total": total_t, "output": t_out[:2500]}
-            logs.append(f"[test] Passed: {passed_t}/{total_t}, Failed: {failed_t}")
-            if t_proc.returncode != 0:
+            if t_timed_out:
+                msg = f"Unit tests timed out ({test_timeout}s CPU/wall limit)."
+                logs.append(f"[error] {msg}")
+                test_summary = {"passed": 0, "failed": 1, "total": 1, "output": msg}
                 return {
                     "build_id": build_id,
                     "ok": False,
                     "isolation": "hardened-local-rlimit",
                     "duration_ms": round((time.time() - t_start) * 1000),
                     "dependencies": deps,
-                    "logs": logs,
+                    "logs": _cap_logs(logs),
                     "tests": test_summary,
                     "artifacts": [],
-                    "output": t_out[:4000],
-                    "diagnosis": diagnose_traceback(t_out, files),
+                    "output": msg,
+                    "output_truncated": bool(t_raw_trunc),
+                    "diagnosis": {
+                        "error_type": "TimeoutExpired",
+                        "message": msg,
+                        "file": test_files[0],
+                        "line": 0,
+                        "hint": "Check for infinite loops or blocking calls in unit tests.",
+                    },
+                }
+
+            t_out_raw = (t_stdout + "\n" + t_stderr).strip()
+            if t_flooded:
+                t_out_raw = f"Process terminated: output exceeded sandbox limit.\n{t_out_raw}".strip()
+            t_out_capped, t_out_trunc = _cap_text(t_out_raw, MAX_TEST_OUTPUT_CHARS)
+            out_capped, out_trunc = _cap_text(t_out_raw, MAX_OUTPUT_CHARS)
+            ran_m = re.search(r"Ran (\d+) test", t_out_raw)
+            fail_m = re.search(r"FAILED \((?:failures=(\d+))?(?:,\s*)?(?:errors=(\d+))?\)", t_out_raw)
+            total_t = int(ran_m.group(1)) if ran_m else 0
+            failed_t = (int(fail_m.group(1) or 0) + int(fail_m.group(2) or 0)) if fail_m else (0 if t_rc == 0 else max(1, total_t))
+            passed_t = max(0, total_t - failed_t)
+            test_summary = {"passed": passed_t, "failed": failed_t, "total": total_t, "output": t_out_capped}
+            logs.append(f"[test] Passed: {passed_t}/{total_t}, Failed: {failed_t}")
+            if t_rc != 0:
+                return {
+                    "build_id": build_id,
+                    "ok": False,
+                    "isolation": "hardened-local-rlimit",
+                    "duration_ms": round((time.time() - t_start) * 1000),
+                    "dependencies": deps,
+                    "logs": _cap_logs(logs),
+                    "tests": test_summary,
+                    "artifacts": [],
+                    "output": out_capped,
+                    "output_truncated": bool(t_raw_trunc or out_trunc or t_out_trunc),
+                    "diagnosis": diagnose_traceback(t_out_raw, files),
                 }
 
         # If entrypoint itself is a test_*.py file and tests just passed, skip duplicate execution
         if entrypoint and os.path.basename(entrypoint).startswith("test_") and test_summary["total"] > 0:
+            out_capped, out_trunc = _cap_text(test_summary["output"], MAX_OUTPUT_CHARS)
             return {
                 "build_id": build_id,
                 "ok": True,
                 "isolation": "hardened-local-rlimit",
                 "duration_ms": round((time.time() - t_start) * 1000),
                 "dependencies": deps,
-                "logs": logs,
+                "logs": _cap_logs(logs),
                 "tests": test_summary,
                 "artifacts": [],
-                "output": test_summary["output"][:4000],
+                "output": out_capped,
+                "output_truncated": bool(out_trunc),
                 "diagnosis": None,
             }
 
@@ -479,52 +711,24 @@ def execute_build_and_test(
                 "isolation": "hardened-local-rlimit",
                 "duration_ms": round((time.time() - t_start) * 1000),
                 "dependencies": deps,
-                "logs": logs,
+                "logs": _cap_logs(logs),
                 "tests": test_summary,
                 "artifacts": [],
                 "output": msg,
+                "output_truncated": False,
                 "diagnosis": None,
             }
         target = str(target_path)
 
         logs.append(f"[run] Executing {entrypoint} in scrubbed sandbox...")
-        try:
-            # Ensure any subdirectory containing test_*.py is an importable Python package
-            for _root, _dirs, _fnames in os.walk(tmpdir):
-                if _root != tmpdir and any(fn.startswith('test_') and fn.endswith('.py') for fn in _fnames):
-                    _init_p = os.path.join(_root, '__init__.py')
-                    if not os.path.exists(_init_p):
-                        open(_init_p, 'a', encoding='utf-8').close()
-
-            proc = subprocess.run(
-                [py_exec, target],
-                cwd=tmpdir,
-                env=scrubbed_env,
-                preexec_fn=_apply_posix_limits,
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            combined = (proc.stdout + ("\n" + proc.stderr if proc.stderr else "")).strip() or "(No output)"
-            ok = proc.returncode == 0
-            logs.append(f"[run] Exited with code {proc.returncode}")
-            artifacts = _collect_artifacts(tmpdir, files) if ok else []
-            if artifacts:
-                logs.append(f"[artifact] Captured {len(artifacts)} output file(s): {', '.join(a['filename'] for a in artifacts)}")
-            return {
-                "build_id": build_id,
-                "ok": ok,
-                "isolation": "hardened-local-rlimit",
-                "duration_ms": round((time.time() - t_start) * 1000),
-                "dependencies": deps,
-                "logs": logs,
-                "tests": test_summary,
-                "artifacts": artifacts,
-                "output": combined[:4000],
-                "diagnosis": None if ok else diagnose_traceback(proc.stderr or combined, files),
-            }
-        except subprocess.TimeoutExpired:
-            msg = "Execution timed out (10s CPU/wall limit)."
+        rc, p_stdout, p_stderr, timed_out, raw_trunc, flooded = _run_bounded_subprocess(
+            [py_exec, target],
+            cwd=tmpdir,
+            env=scrubbed_env,
+            timeout_sec=eff_timeout,
+        )
+        if timed_out:
+            msg = f"Execution timed out ({eff_timeout}s CPU/wall limit)."
             logs.append(f"[error] {msg}")
             return {
                 "build_id": build_id,
@@ -532,12 +736,39 @@ def execute_build_and_test(
                 "isolation": "hardened-local-rlimit",
                 "duration_ms": round((time.time() - t_start) * 1000),
                 "dependencies": deps,
-                "logs": logs,
+                "logs": _cap_logs(logs),
                 "tests": test_summary,
                 "artifacts": [],
                 "output": msg,
+                "output_truncated": bool(raw_trunc),
                 "diagnosis": {"error_type": "TimeoutExpired", "message": msg, "file": entrypoint, "line": 0, "hint": "Check for infinite loops or blocking network calls."},
             }
+
+        combined_raw = (p_stdout + ("\n" + p_stderr if p_stderr else "")).strip() or "(No output)"
+        if flooded:
+            combined_raw = f"Process terminated: output exceeded sandbox limit.\n{combined_raw}"
+            logs.append("[error] Process terminated: output exceeded sandbox limit.")
+        combined_capped, out_trunc = _cap_text(combined_raw, MAX_OUTPUT_CHARS)
+        ok = rc == 0
+        logs.append(f"[run] Exited with code {rc}")
+        if raw_trunc or out_trunc:
+            logs.append(f"[run] Output capped at {MAX_OUTPUT_CHARS} chars / {MAX_CAPTURE_BYTES} bytes per stream.")
+        artifacts = _collect_artifacts(tmpdir, files) if ok else []
+        if artifacts:
+            logs.append(f"[artifact] Captured {len(artifacts)} output file(s): {', '.join(a['filename'] for a in artifacts)}")
+        return {
+            "build_id": build_id,
+            "ok": ok,
+            "isolation": "hardened-local-rlimit",
+            "duration_ms": round((time.time() - t_start) * 1000),
+            "dependencies": deps,
+            "logs": _cap_logs(logs),
+            "tests": test_summary,
+            "artifacts": artifacts,
+            "output": combined_capped,
+            "output_truncated": bool(raw_trunc or out_trunc),
+            "diagnosis": None if ok else diagnose_traceback(p_stderr or combined_raw, files),
+        }
 
 
 def build_export_archive(files: Dict[str, str], last_report: Optional[Dict[str, Any]] = None) -> io.BytesIO:

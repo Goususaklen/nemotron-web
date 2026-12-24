@@ -202,6 +202,39 @@ class TestIndependentVerificationEngine(unittest.TestCase):
         self.assertEqual(report.verification_status, "UNVERIFIED")
         self.assertTrue(any("SyntaxError" in msg for msg in report.static_analysis_issues))
 
+    def test_13_to_metadata_includes_structured_notes_and_output_cap(self):
+        ws = _base_workspace(buggy=False)
+        ws["verification_tests/test_verify_calc.py"] += (
+            "    def test_loud_stdout(self):\n"
+            "        print('X' * 40000)\n"
+        )
+        report = self.engine.verify(ws)
+        self.assertEqual(report.verification_status, "PASS")
+        self.assertTrue(report.notes)
+        self.assertIn("output truncated", report.stdout)
+        self.assertLessEqual(len(report.stdout), ve.MAX_VERIFY_OUTPUT_CHARS)
+
+        meta = report.to_metadata(tampered_override=True, extra_notes=["Blocked verification test edit(s): verify_x.py"])
+        self.assertEqual(meta["status"], "PASS")
+        self.assertTrue(meta["tampered"])
+        self.assertEqual(len(meta["source_hash"]), 12)
+        self.assertEqual(len(meta["test_hash"]), 12)
+        self.assertTrue(any("modified after sealing" in n for n in meta["notes"]))
+        self.assertTrue(any("Blocked verification test edit(s)" in n for n in meta["notes"]))
+
+        as_json = json.loads(report.to_json())
+        self.assertIn("notes", as_json)
+        self.assertIsInstance(as_json["notes"], list)
+
+        # Static analysis failure populates structured issues inside notes
+        bad_ws = _base_workspace()
+        bad_ws["calc.py"] = "import os\ndef add(a, b):\n    return int(os.environ.get('X', 0))\n"
+        bad_rep = self.engine.verify(bad_ws)
+        bad_meta = bad_rep.to_metadata()
+        self.assertFalse(bad_meta["static_analysis_ok"])
+        self.assertTrue(bad_meta["static_analysis_issues"])
+        self.assertTrue(any("os.environ" in n for n in bad_meta["notes"]))
+
 
 if __name__ == "__main__":
     unittest.main()

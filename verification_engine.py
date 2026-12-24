@@ -28,6 +28,47 @@ FORBIDDEN_CALLS = {
 }
 FORBIDDEN_BUILTINS = {"eval", "exec", "compile", "__import__"}
 SENSITIVE_TOKENS = ("/etc/passwd", "/etc/shadow", ".env", "id_rsa", "RENDER_", "API_KEY")
+MAX_VERIFY_OUTPUT_CHARS = 32_000
+MAX_VERIFY_NOTES = 12
+
+
+def _cap_verify_output(text: str, limit: int = MAX_VERIFY_OUTPUT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    marker = "\n... [output truncated]"
+    return text[: max(0, limit - len(marker))] + marker
+
+
+def _build_verification_notes(
+    status: str,
+    reason: str,
+    static_analysis_issues: List[str],
+    tests_tampered: bool,
+    extra_notes: Optional[List[str]] = None,
+) -> List[str]:
+    notes: List[str] = []
+
+    def _add(raw: str) -> None:
+        cleaned = str(raw or "").strip()
+        if not cleaned:
+            return
+        if len(cleaned) > 240:
+            cleaned = cleaned[:237] + "..."
+        if cleaned not in notes and len(notes) < MAX_VERIFY_NOTES:
+            notes.append(cleaned)
+
+    if reason:
+        _add(reason)
+    if tests_tampered:
+        _add("Verification tests were modified after sealing; integrity check failed.")
+    for issue in static_analysis_issues[:10]:
+        _add(issue)
+    if extra_notes:
+        for note in extra_notes:
+            _add(note)
+    if not notes and status:
+        _add(f"Verification status: {status}")
+    return notes
 
 
 def _canonical_hash(file_map: Dict[str, str]) -> str:
@@ -212,6 +253,35 @@ class VerificationReport:
     stdout: str = ""
     stderr: str = ""
     reason: str = ""
+    notes: List[str] = field(default_factory=list)
+
+    def to_metadata(
+        self,
+        tampered_override: Optional[bool] = None,
+        extra_notes: Optional[List[str]] = None,
+    ) -> Dict[str, object]:
+        tampered = self.tests_tampered if tampered_override is None else bool(tampered_override)
+        return {
+            "status": self.verification_status,
+            "passed": self.passed,
+            "failed": self.failed,
+            "skipped": self.skipped,
+            "exit_code": self.execution_exit_code,
+            "execution_time": self.execution_time,
+            "source_hash": self.source_hash[:12],
+            "test_hash": self.test_hash[:12],
+            "tampered": tampered,
+            "static_analysis_ok": self.static_analysis_ok,
+            "static_analysis_issues": list(self.static_analysis_issues[:10]),
+            "reason": self.reason,
+            "notes": _build_verification_notes(
+                self.verification_status,
+                self.reason,
+                self.static_analysis_issues,
+                tampered,
+                extra_notes=extra_notes,
+            ),
+        }
 
     def to_json(self) -> str:
         payload = asdict(self)
@@ -273,6 +343,8 @@ class IndependentVerificationEngine:
             source_files, _generated_tests, verification_tests = partition_workspace(files)
             orig_sources, _, _ = partition_workspace(original_files if original_files is not None else files)
         except ValueError as path_err:
+            reason = "Unsafe workspace file path rejected before execution."
+            issues = [str(path_err)]
             report = VerificationReport(
                 source_hash="",
                 test_hash="",
@@ -285,8 +357,9 @@ class IndependentVerificationEngine:
                 baseline_test_hash=baseline_test_hash or "",
                 tests_tampered=False,
                 static_analysis_ok=False,
-                static_analysis_issues=[str(path_err)],
-                reason="Unsafe workspace file path rejected before execution.",
+                static_analysis_issues=issues,
+                reason=reason,
+                notes=_build_verification_notes("UNVERIFIED", reason, issues, False),
             )
             self._persist_report(report, write_report_path)
             return report
@@ -297,6 +370,7 @@ class IndependentVerificationEngine:
 
         # Check 1: Must have verification tests separated from generated tests
         if not verification_tests:
+            reason = "No verification_tests found; generated tests alone cannot grant PASS."
             report = VerificationReport(
                 source_hash=source_hash,
                 test_hash=test_hash,
@@ -311,13 +385,15 @@ class IndependentVerificationEngine:
                 tests_tampered=False,
                 static_analysis_ok=False,
                 source_comparison=comparison,
-                reason="No verification_tests found; generated tests alone cannot grant PASS.",
+                reason=reason,
+                notes=_build_verification_notes("UNVERIFIED", reason, [], False),
             )
             self._persist_report(report, write_report_path)
             return report
 
         # Check 2: Detect post-generation tampering of verification tests
         if baseline_test_hash is not None and test_hash != baseline_test_hash:
+            reason = "Verification test tampering detected: test_hash does not match baseline_test_hash."
             report = VerificationReport(
                 source_hash=source_hash,
                 test_hash=test_hash,
@@ -332,7 +408,8 @@ class IndependentVerificationEngine:
                 tests_tampered=True,
                 static_analysis_ok=False,
                 source_comparison=comparison,
-                reason="Verification test tampering detected: test_hash does not match baseline_test_hash.",
+                reason=reason,
+                notes=_build_verification_notes("UNVERIFIED", reason, [], True),
             )
             self._persist_report(report, write_report_path)
             return report
@@ -341,6 +418,7 @@ class IndependentVerificationEngine:
         analysis_targets = {**source_files, **verification_tests}
         static_ok, static_issues = run_static_analysis(analysis_targets)
         if not static_ok:
+            reason = "Static analysis failed; execution aborted."
             report = VerificationReport(
                 source_hash=source_hash,
                 test_hash=test_hash,
@@ -356,7 +434,8 @@ class IndependentVerificationEngine:
                 static_analysis_ok=False,
                 static_analysis_issues=static_issues,
                 source_comparison=comparison,
-                reason="Static analysis failed; execution aborted.",
+                reason=reason,
+                notes=_build_verification_notes("UNVERIFIED", reason, static_issues, False),
             )
             self._persist_report(report, write_report_path)
             return report
@@ -438,9 +517,10 @@ class IndependentVerificationEngine:
             static_analysis_ok=True,
             static_analysis_issues=[],
             source_comparison=comparison,
-            stdout=stdout,
-            stderr=stderr,
+            stdout=_cap_verify_output(stdout),
+            stderr=_cap_verify_output(stderr),
             reason=reason,
+            notes=_build_verification_notes(status, reason, [], False),
         )
         self._persist_report(report, write_report_path)
         return report
