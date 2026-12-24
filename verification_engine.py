@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 
@@ -53,6 +54,16 @@ def is_generated_test_path(path: str) -> bool:
     return norm.startswith("generated_tests/") or (base.startswith("test_") and base.endswith(".py"))
 
 
+def _is_safe_rel_path(path: str) -> bool:
+    if not path or "\x00" in path:
+        return False
+    norm = path.replace("\\", "/")
+    if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm):
+        return False
+    parts = [p for p in norm.split("/") if p not in ("", ".")]
+    return bool(parts) and ".." not in parts
+
+
 def partition_workspace(files: Dict[str, str]) -> Tuple[Dict[str, str], Dict[str, str], Dict[str, str]]:
     """Separates workspace files into (source_files, generated_tests, verification_tests)."""
     source_files: Dict[str, str] = {}
@@ -60,6 +71,8 @@ def partition_workspace(files: Dict[str, str]) -> Tuple[Dict[str, str], Dict[str
     verification_tests: Dict[str, str] = {}
 
     for path, content in files.items():
+        if not _is_safe_rel_path(path):
+            raise ValueError(f"Unsafe workspace file path rejected: {path!r}")
         norm = path.replace("\\", "/").lstrip("./")
         if norm == "verification_report.json":
             continue
@@ -256,8 +269,27 @@ class IndependentVerificationEngine:
         baseline_test_hash: Optional[str] = None,
         write_report_path: Optional[str] = None,
     ) -> VerificationReport:
-        source_files, _generated_tests, verification_tests = partition_workspace(files)
-        orig_sources, _, _ = partition_workspace(original_files if original_files is not None else files)
+        try:
+            source_files, _generated_tests, verification_tests = partition_workspace(files)
+            orig_sources, _, _ = partition_workspace(original_files if original_files is not None else files)
+        except ValueError as path_err:
+            report = VerificationReport(
+                source_hash="",
+                test_hash="",
+                execution_exit_code=-2,
+                passed=0,
+                failed=0,
+                skipped=0,
+                execution_time=0.0,
+                verification_status="UNVERIFIED",
+                baseline_test_hash=baseline_test_hash or "",
+                tests_tampered=False,
+                static_analysis_ok=False,
+                static_analysis_issues=[str(path_err)],
+                reason="Unsafe workspace file path rejected before execution.",
+            )
+            self._persist_report(report, write_report_path)
+            return report
 
         source_hash = _canonical_hash(source_files)
         test_hash = _canonical_hash(verification_tests)
@@ -336,11 +368,13 @@ class IndependentVerificationEngine:
         start_time = time.monotonic()
 
         with tempfile.TemporaryDirectory(prefix="c7_verify_") as iso_dir:
+            iso_root = Path(iso_dir).resolve()
             for rel_path, content in {**source_files, **verification_tests}.items():
-                dest = os.path.join(iso_dir, rel_path)
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                with open(dest, "w", encoding="utf-8") as fh:
-                    fh.write(content)
+                dest = (iso_root / rel_path).resolve()
+                if not dest.is_relative_to(iso_root):
+                    raise ValueError(f"Path traversal blocked: {rel_path!r}")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(content, encoding="utf-8")
 
             verify_dir = os.path.join(iso_dir, "verification_tests")
             if os.path.isdir(verify_dir):

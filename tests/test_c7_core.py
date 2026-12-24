@@ -8,12 +8,17 @@ os.environ.setdefault("AUTH_SECRET", "unit-test-secret-key-c7-v21")
 os.environ.setdefault("APP_PIN", "998877")
 os.environ.setdefault("C7_DB_PATH", os.path.join(tempfile.gettempdir(), "c7_v21_test.db"))
 
-# Provide minimal stubs only when running in a lightweight local shell (e.g., Termux) without web deps
+# Provide minimal stubs only when explicitly opted into (e.g., lightweight Termux shell)
+_ALLOW_STUBS = os.environ.get("C7_ALLOW_STUBS", "").strip().lower() in ("1", "true", "yes")
 for mod_name in ("fastapi", "fastapi.middleware", "fastapi.middleware.cors", "fastapi.middleware.gzip", "fastapi.responses", "openai", "pydantic"):
     if mod_name not in sys.modules:
         try:
             __import__(mod_name)
         except ImportError:
+            if not _ALLOW_STUBS:
+                raise ImportError(
+                    f"Missing dependency '{mod_name}'. Install requirements.txt (or set C7_ALLOW_STUBS=1 for local Termux stub runs)."
+                )
             stub = types.ModuleType(mod_name)
             if mod_name == "fastapi":
                 class _FastAPI:
@@ -148,9 +153,109 @@ class TestC7SmartRouterAndDiff(unittest.TestCase):
 
 class TestC7LatencyAndTimeoutHelpers(unittest.TestCase):
     def test_provider_timeout_and_http2_probe(self):
-        self.assertEqual(main.make_provider_timeout(12.0), 12.0)
-        self.assertIsInstance(main._http2_supported(), bool)
+        from unittest import mock
+
+        # Fallback path when no httpx/httpx2 module is loaded
+        with mock.patch.object(main, "httpx", None):
+            self.assertEqual(main.make_provider_timeout(12.0), 12.0)
+            self.assertFalse(main._http2_supported())
+
+        # Structured Timeout path when httpx/httpx2 is available
+        class _FakeTimeout:
+            def __init__(self, connect, read, write, pool):
+                self.connect = connect
+                self.read = read
+                self.write = write
+                self.pool = pool
+
+        fake_httpx = types.SimpleNamespace(Timeout=_FakeTimeout)
+        with mock.patch.object(main, "httpx", fake_httpx):
+            t = main.make_provider_timeout(12.0, connect_timeout=4.0)
+            self.assertEqual(t.read, 12.0)
+            self.assertEqual(t.connect, 4.0)
+            self.assertEqual(t.write, 8.0)
+            self.assertEqual(t.pool, 3.0)
+            with mock.patch.object(main.importlib.util, "find_spec", return_value=object()):
+                self.assertTrue(main._http2_supported())
+            with mock.patch.object(main.importlib.util, "find_spec", return_value=None):
+                self.assertFalse(main._http2_supported())
+
+        # Real installed httpx/httpx2 contract check (active in CI)
+        if main.httpx is not None:
+            real_t = main.make_provider_timeout(12.0)
+            self.assertEqual(real_t.read, 12.0)
+            self.assertEqual(real_t.connect, 3.5)
+            self.assertEqual(real_t.write, 8.0)
+            self.assertEqual(real_t.pool, 3.0)
+
         self.assertEqual(main._build_turso_payload("SELECT 1", (42,))["requests"][0]["stmt"]["args"][0]["type"], "integer")
+
+
+class TestC7Mission002Hardening(unittest.TestCase):
+    def test_cors_origins_never_returns_wildcard(self):
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"CORS_ORIGINS": "*"}, clear=False):
+            origins = main._parse_cors_origins()
+            self.assertNotIn("*", origins)
+            self.assertIn("https://nemotron-web.onrender.com", origins)
+
+        with mock.patch.dict(os.environ, {"CORS_ORIGINS": "https://app.example.com, *"}, clear=False):
+            self.assertEqual(main._parse_cors_origins(), ["https://app.example.com"])
+
+    def test_ssrf_node_url_guard(self):
+        for bad in (
+            "http://127.0.0.1:8000",
+            "http://localhost:8080",
+            "http://169.254.169.254/latest/meta-data",
+            "http://100.64.0.1:8080",
+            "http://[::1]:8080",
+            "ftp://example.com",
+            "http://user:pass@192.168.1.10",
+        ):
+            with self.assertRaises(main.HTTPException):
+                main._validate_node_url(bad, resolve_dns=False)
+
+        self.assertEqual(main._validate_node_url("http://192.168.1.50:8080/", resolve_dns=False), "http://192.168.1.50:8080")
+        self.assertEqual(main._validate_node_url("https://esp32.example.com/", resolve_dns=False), "https://esp32.example.com")
+
+    def test_sandbox_hard_blocks_restricted_calls_and_host_pip(self):
+        safe, msgs = sandbox_service.static_security_scan({"evil.py": "import os\nos.system('id')\n"})
+        self.assertFalse(safe)
+        self.assertIn("os.system", msgs[0])
+
+        res = sandbox_service.execute_build_and_test(
+            "app.py",
+            {"app.py": "import fake_untrusted_pkg\n", "requirements.txt": "fake_untrusted_pkg\n"},
+            run_tests=False,
+        )
+        self.assertFalse(res["ok"])
+        self.assertIn("disabled on the host container", res["output"])
+
+    def test_diagnose_traceback_reports_actual_failing_file(self):
+        tb = (
+            'Traceback (most recent call last):\n'
+            '  File "/tmp/c7_iso_x/app.py", line 1, in <module>\n'
+            '    import utils\n'
+            '  File "/tmp/c7_iso_x/utils.py", line 2, in boom\n'
+            '    return 1 / 0\n'
+            'ZeroDivisionError: division by zero\n'
+        )
+        diag = sandbox_service.diagnose_traceback(
+            tb,
+            {"app.py": "import utils\n", "utils.py": "def boom():\n    return 1 / 0\n"},
+        )
+        self.assertEqual(diag["file"], "utils.py")
+        self.assertEqual(diag["line"], 2)
+
+    def test_verification_engine_rejects_path_traversal_keys(self):
+        import verification_engine as ve
+
+        engine = ve.IndependentVerificationEngine(timeout_sec=5.0)
+        for bad_key in ("../escape.py", "/tmp/abs.py", "a/../../b.py"):
+            report = engine.verify({bad_key: "print('x')\n"})
+            self.assertEqual(report.verification_status, "UNVERIFIED")
+            self.assertFalse(report.static_analysis_ok)
 
 
 if __name__ == "__main__":

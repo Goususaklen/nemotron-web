@@ -8,6 +8,7 @@ import json
 import os
 import re
 import resource
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,11 +16,16 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 SANDBOX_RUNNER_URL = os.environ.get("SANDBOX_RUNNER_URL", "").strip().rstrip("/")
 SANDBOX_RUNNER_KEY = os.environ.get("SANDBOX_RUNNER_KEY", "").strip()
 VENV_CACHE_DIR = os.environ.get("C7_VENV_CACHE", "/tmp/c7_venvs")
+
+
+def _host_pip_allowed() -> bool:
+    return os.environ.get("C7_ALLOW_HOST_SANDBOX", "").strip().lower() in ("1", "true", "yes")
 
 STDLIB_MODULES = getattr(sys, "stdlib_module_names", set()) | {
     "os", "sys", "json", "re", "math", "time", "datetime", "random", "hashlib",
@@ -110,7 +116,7 @@ def analyze_python_project(files: Dict[str, str]) -> Tuple[bool, List[str], List
                 if node.value.id == "os" and node.attr in ("environ", "environb"):
                     return False, [f"Blocked in {fname} line {node.lineno}: reading os.{node.attr} is forbidden in sandbox."], []
                 if (node.value.id, node.attr) in BLOCKED_CALLS:
-                    warnings.append(f"Restricted call {node.value.id}.{node.attr} in {fname}:{node.lineno}")
+                    return False, [f"Blocked in {fname} line {node.lineno}: restricted call {node.value.id}.{node.attr} is forbidden in sandbox."], []
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
                 if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and node.args[1].value in ("environ", "environb"):
                     return False, [f"Blocked in {fname} line {node.lineno}: dynamic access to environ is forbidden in sandbox."], []
@@ -162,7 +168,7 @@ def diagnose_traceback(stderr_text: str, files: Dict[str, str]) -> Optional[Dict
     return {
         "error_type": err_type,
         "message": err_msg,
-        "file": next((k for k in files if not k.endswith("__init__.py") and not k.startswith(("generated_tests/", "verification_tests/"))), target_file),
+        "file": target_file or next((k for k in files if not k.endswith("__init__.py") and not k.startswith(("generated_tests/", "verification_tests/"))), ""),
         "line": line_no,
         "function": func_name,
         "code_line": code_line,
@@ -187,6 +193,11 @@ def _ensure_cached_venv(deps: List[str], logs: List[str]) -> str:
     """Creates or reuses a hash-keyed virtualenv for project dependencies."""
     if not deps:
         return sys.executable
+    if not _host_pip_allowed():
+        raise RuntimeError(
+            "Third-party pip installs are disabled on the host container for security. "
+            "Configure SANDBOX_RUNNER_URL or explicitly set C7_ALLOW_HOST_SANDBOX=true in an isolated environment."
+        )
     os.makedirs(VENV_CACHE_DIR, exist_ok=True)
     dep_hash = hashlib.sha256("\n".join(deps).encode("utf-8")).hexdigest()[:16]
     venv_dir = os.path.join(VENV_CACHE_DIR, dep_hash)
@@ -216,7 +227,7 @@ def _ensure_cached_venv(deps: List[str], logs: List[str]) -> str:
             reverse=True,
         )
         for stale in entries[4:]:
-            subprocess.run(["rm", "-rf", stale], timeout=5)
+            shutil.rmtree(stale, ignore_errors=True)
     except Exception:
         pass
     return py_bin
@@ -337,14 +348,19 @@ def execute_build_and_test(
         }
 
     with tempfile.TemporaryDirectory(prefix="c7_iso_") as tmpdir:
+        tmp_root = Path(tmpdir).resolve()
         for fn, content in files.items():
-            rel_clean = os.path.normpath(fn).lstrip("./\\")
-            if rel_clean.startswith(".."):
+            raw_fn = fn.replace("\\", "/")
+            if "\x00" in raw_fn or raw_fn.startswith("/") or re.match(r"^[A-Za-z]:", raw_fn):
                 continue
-            dest = os.path.join(tmpdir, rel_clean)
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with open(dest, "w", encoding="utf-8") as f:
-                f.write(content)
+            rel_parts = [p for p in raw_fn.split("/") if p not in ("", ".")]
+            if not rel_parts or ".." in rel_parts:
+                continue
+            dest = (tmp_root / "/".join(rel_parts)).resolve()
+            if not dest.is_relative_to(tmp_root):
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(content, encoding="utf-8")
 
         scrubbed_env = {
             "PATH": os.path.dirname(py_exec) + ":/usr/local/bin:/usr/bin:/bin",

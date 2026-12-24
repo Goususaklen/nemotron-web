@@ -4,14 +4,17 @@ import hashlib
 import hmac
 import importlib.util
 import io
+import ipaddress
 import json
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import subprocess
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 from contextlib import asynccontextmanager
@@ -21,7 +24,7 @@ from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Reque
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
-from openai import AsyncOpenAI, OpenAI
+from openai import AsyncOpenAI
 from pydantic import BaseModel
 
 try:
@@ -84,12 +87,25 @@ app = FastAPI(title="C7 V2.1 • Secure Engineering Core", lifespan=lifespan)
 
 app.add_middleware(GZipMiddleware, minimum_size=600)
 
+def _parse_cors_origins() -> List[str]:
+    defaults = [
+        "https://nemotron-web.onrender.com",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+    ]
+    raw = os.environ.get("CORS_ORIGINS", "").strip()
+    if not raw:
+        return defaults
+    parsed = [o.strip().rstrip("/") for o in raw.split(",") if o.strip() and o.strip() != "*"]
+    return parsed or defaults
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_parse_cors_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-App-Pin"],
 )
 
 
@@ -112,7 +128,9 @@ _RAW_SECRET = (
 
 if not _RAW_SECRET:
     _RAW_SECRET = secrets.token_hex(32)
-    print("WARNING: AUTH_SECRET/APP_PIN unset; using ephemeral per-boot signing key.")
+    print("WARNING: AUTH_SECRET unset; using ephemeral per-boot signing key.")
+elif not os.environ.get("AUTH_SECRET", "").strip():
+    print("WARNING: AUTH_SECRET unset; falling back to APP_PIN/NVIDIA_API_KEY (migrate to dedicated AUTH_SECRET).")
 
 AUTH_SECRET = _RAW_SECRET.encode("utf-8")
 
@@ -128,7 +146,6 @@ CONNECTED_NODES: Dict[str, dict] = {}
 RATE_BUCKET: Dict[str, List[float]] = {}
 OTP_STORE: Dict[str, dict] = {}
 PROVIDER_COOLDOWNS: Dict[str, float] = {}
-CLIENT_POOL: Dict[Tuple[str, str], OpenAI] = {}
 ASYNC_CLIENT_POOL: Dict[Tuple[str, str], Any] = {}
 _SQLITE_WAL_READY = False
 _THREADS_TABLE_READY = False
@@ -143,16 +160,6 @@ def make_provider_timeout(read_timeout: float, connect_timeout: float = 3.5):
         write=8.0,
         pool=3.0,
     )
-
-
-def get_pooled_client(base_url: str, api_key: str, timeout: float = 30.0) -> OpenAI:
-    key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
-    key = (base_url, key_hash)
-    client = CLIENT_POOL.get(key)
-    if client is None:
-        client = OpenAI(base_url=base_url, api_key=api_key, max_retries=0)
-        CLIENT_POOL[key] = client
-    return client.with_options(timeout=make_provider_timeout(timeout))
 
 
 def get_async_pooled_client(base_url: str, api_key: str, timeout: float = 30.0, connect_timeout: float = 3.5):
@@ -831,8 +838,66 @@ class VerifyRequest(BaseModel):
     baseline_test_hash: Optional[str] = None
 
 
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_MAX_REVERSE_INSPECT_BYTES = 5 * 1024 * 1024
+
+
+def _is_forbidden_ip(ip_obj: Any) -> bool:
+    return (
+        ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+        or ip_obj.is_reserved
+        or (isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NET)
+    )
+
+
+def _validate_node_url(raw_url: str, resolve_dns: bool = True) -> str:
+    candidate = (raw_url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(candidate)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="Node URL must use http:// or https:// with a valid host.")
+    if parsed.username or parsed.password:
+        raise HTTPException(status_code=400, detail="Embedded credentials in node URL are not allowed.")
+    host = parsed.hostname.strip().lower()
+    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        raise HTTPException(status_code=403, detail="Blocked by SSRF guard: local/internal hostnames are not allowed.")
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if _is_forbidden_ip(ip_obj):
+            raise HTTPException(status_code=403, detail="Blocked by SSRF guard: forbidden IP address.")
+    except ValueError:
+        if resolve_dns:
+            try:
+                infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+            except OSError as exc:
+                raise HTTPException(status_code=400, detail=f"Could not resolve node host: {exc}") from exc
+            for info in infos:
+                try:
+                    resolved_ip = ipaddress.ip_address(info[4][0])
+                except ValueError:
+                    continue
+                if _is_forbidden_ip(resolved_ip):
+                    raise HTTPException(status_code=403, detail="Blocked by SSRF guard: host resolves to a forbidden IP.")
+    return candidate
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise HTTPException(status_code=403, detail="Blocked by SSRF guard: redirects are disabled for node relay.")
+
+
 @app.post("/verify")
-async def verify_workspace(req: VerifyRequest):
+async def verify_workspace(
+    req: VerifyRequest,
+    request: Request,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    require_signed_in(x_app_pin, authorization, client_ip)
+    enforce_rate_limit("verify_ws:" + client_ip, 20, 60)
     engine = verification_engine.IndependentVerificationEngine()
     report = await asyncio.to_thread(
         engine.verify,
@@ -874,7 +939,15 @@ async def workspace_diff(req: DiffRequest):
 
 
 @app.post("/github/pull")
-async def github_pull(req: GitHubPullRequest):
+async def github_pull(
+    req: GitHubPullRequest,
+    request: Request,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    require_signed_in(x_app_pin, authorization, client_ip)
+    enforce_rate_limit("gh_pull:" + client_ip, 15, 60)
     try:
         return await asyncio.to_thread(sandbox_service.github_pull_repo, req.repo, req.branch, req.token)
     except Exception as e:
@@ -897,7 +970,13 @@ async def github_push(
 
 
 @app.get("/nodes")
-def list_nodes():
+def list_nodes(
+    request: Request,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    require_owner(x_app_pin, authorization, client_ip)
     return {"nodes": CONNECTED_NODES}
 
 
@@ -910,8 +989,9 @@ def register_node(
 ):
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
     require_owner(x_app_pin, authorization, client_ip)
+    safe_url = _validate_node_url(req.ip_url)
     CONNECTED_NODES[req.name.strip()] = {
-        "ip_url": req.ip_url.strip().rstrip("/"),
+        "ip_url": safe_url,
         "device_type": req.device_type,
         "status": "registered",
     }
@@ -940,7 +1020,11 @@ async def send_node_cmd(
 ):
     client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
     require_owner(x_app_pin, authorization, client_ip)
-    url = req.target_url.rstrip("/") + "/" + req.endpoint.lstrip("/")
+    base_url = _validate_node_url(req.target_url)
+    ep = (req.endpoint or "/cmd").strip()
+    if not ep.startswith("/") or ep.startswith("//") or "@" in ep:
+        raise HTTPException(status_code=400, detail="Endpoint must be a relative path starting with '/'.")
+    url = base_url + ep
     try:
         client = get_shared_http_client()
         if client is not None:
@@ -949,17 +1033,23 @@ async def send_node_cmd(
                 json=req.payload,
                 headers={"Content-Type": "application/json"},
                 timeout=make_provider_timeout(6.0, connect_timeout=3.0),
+                follow_redirects=False,
             )
+            if 300 <= resp.status_code < 400:
+                return {"ok": False, "response": "Blocked redirect from node relay."}
             return {"ok": resp.status_code < 400, "response": resp.text[:500]}
 
         def _sync_send():
+            opener = urllib.request.build_opener(_NoRedirectHandler())
             body = json.dumps(req.payload).encode("utf-8")
             r = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(r, timeout=6) as resp:
+            with opener.open(r, timeout=6) as resp:
                 return resp.read().decode("utf-8", errors="ignore")[:500]
 
         out = await asyncio.to_thread(_sync_send)
         return {"ok": True, "response": out}
+    except HTTPException:
+        raise
     except Exception as e:
         return {"ok": False, "response": f"Relay error: {e}"}
 
@@ -990,7 +1080,15 @@ def _clone_repo_sync(url: str) -> Dict[str, str]:
 
 
 @app.post("/clone-repo")
-async def clone_repo(req: CloneRequest):
+async def clone_repo(
+    req: CloneRequest,
+    request: Request,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    require_signed_in(x_app_pin, authorization, client_ip)
+    enforce_rate_limit("clone_repo:" + client_ip, 10, 60)
     url = req.repo_url.strip()
     if not re.match(r"^https://github\.com/[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+(\.git)?/?$", url):
         raise HTTPException(status_code=400, detail="Only valid public https://github.com/owner/repo URLs are supported.")
@@ -998,8 +1096,26 @@ async def clone_repo(req: CloneRequest):
 
 
 @app.post("/reverse-inspect")
-async def reverse_inspect(file: UploadFile = File(...)):
-    raw = await file.read()
+async def reverse_inspect(
+    request: Request,
+    file: UploadFile = File(...),
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    require_signed_in(x_app_pin, authorization, client_ip)
+    enforce_rate_limit("rev_inspect:" + client_ip, 15, 60)
+    chunks: List[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > _MAX_REVERSE_INSPECT_BYTES:
+            raise HTTPException(status_code=413, detail="File exceeds maximum 5 MB inspection limit.")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     fname = os.path.basename(file.filename or "upload.bin")
     size_kb = round(len(raw) / 1024, 2)
     magic_hex = raw[:16].hex(" ")
@@ -1022,7 +1138,13 @@ async def reverse_inspect(file: UploadFile = File(...)):
 
 # --- AI STREAMING CHAT (V2.1 SMART ROUTER + RESILIENT AUTO-HEAL) ---
 @app.get("/debug/providers")
-def debug_providers():
+def debug_providers(
+    request: Request,
+    x_app_pin: Optional[str] = Header(default=""),
+    authorization: Optional[str] = Header(default=""),
+):
+    client_ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    require_owner(x_app_pin, authorization, client_ip)
     return {
         "nvidia": bool(os.environ.get("NVIDIA_API_KEY", "").strip()),
         "groq": bool(os.environ.get("GROQ_API_KEY", "").strip()),
@@ -1420,7 +1542,7 @@ async def chat(
 
                 # Independent Verification Engine check (seals verification_tests & emits verification_report.json)
                 v_engine = verification_engine.IndependentVerificationEngine()
-                _v_ws = dict(req.files)
+                _v_ws = dict(workspace)
                 sealed_vtests, base_vhash = v_engine.seal_verification_tests(_v_ws)
                 if sealed_vtests:
                     _v_ws, _blocked_v = v_engine.apply_auto_heal_patch(_v_ws, {}, sealed_vtests)
