@@ -494,6 +494,7 @@ def execute_build_and_test(
         return {
             "build_id": build_id,
             "ok": False,
+            "exit_code": -1,
             "isolation": "confirmation-guard",
             "confirmation_required": True,
             "duration_ms": round((time.time() - t_start) * 1000),
@@ -501,6 +502,8 @@ def execute_build_and_test(
             "logs": _cap_logs(logs),
             "tests": {"passed": 0, "failed": 0, "total": 0, "output": ""},
             "artifacts": [],
+            "stdout": "",
+            "stderr": msg,
             "output": msg,
             "output_truncated": False,
             "diagnosis": None,
@@ -517,12 +520,15 @@ def execute_build_and_test(
         return {
             "build_id": build_id,
             "ok": False,
+            "exit_code": -2,
             "isolation": "path-security-guard",
             "duration_ms": round((time.time() - t_start) * 1000),
             "dependencies": [],
             "logs": _cap_logs(logs),
             "tests": {"passed": 0, "failed": 0, "total": 0, "output": ""},
             "artifacts": [],
+            "stdout": "",
+            "stderr": err_out,
             "output": err_out,
             "output_truncated": out_trunc,
             "diagnosis": None,
@@ -539,12 +545,15 @@ def execute_build_and_test(
         return {
             "build_id": build_id,
             "ok": False,
+            "exit_code": -2,
             "isolation": "ast-security-guard",
             "duration_ms": round((time.time() - t_start) * 1000),
             "dependencies": deps,
             "logs": _cap_logs(logs),
             "tests": {"passed": 0, "failed": 0, "total": 0, "output": ""},
             "artifacts": [],
+            "stdout": "",
+            "stderr": scan_out,
             "output": scan_out,
             "output_truncated": out_trunc,
             "diagnosis": diag,
@@ -557,20 +566,28 @@ def execute_build_and_test(
             remote = _run_remote_sandbox(entrypoint, files, deps, run_tests, timeout_sec=eff_timeout)
             ok_flag = bool(remote.get("ok"))
             out_str, out_trunc = _cap_text(str(remote.get("output", "")), MAX_OUTPUT_CHARS)
+            r_stdout, r_stdout_trunc = _cap_text(str(remote.get("stdout", "")), MAX_OUTPUT_CHARS)
+            r_stderr, r_stderr_trunc = _cap_text(str(remote.get("stderr", "")), MAX_OUTPUT_CHARS)
             remote_tests = dict(remote.get("tests") or {"passed": 0, "failed": 0, "total": 0, "output": ""})
             t_out_capped, t_trunc = _cap_text(str(remote_tests.get("output", "")), MAX_TEST_OUTPUT_CHARS)
             remote_tests["output"] = t_out_capped
+            r_exit = remote.get("exit_code")
+            if not isinstance(r_exit, int) or isinstance(r_exit, bool):
+                r_exit = 0 if ok_flag else 1
             return {
                 "build_id": remote.get("build_id") or build_id,
                 "ok": ok_flag,
+                "exit_code": r_exit,
                 "isolation": remote.get("isolation") or "remote-container-sandbox",
                 "duration_ms": remote.get("duration_ms") or round((time.time() - t_start) * 1000),
                 "dependencies": remote.get("dependencies") or deps,
                 "logs": _cap_logs(logs + list(remote.get("logs") or [])),
                 "tests": remote_tests,
                 "artifacts": remote.get("artifacts") or [],
+                "stdout": r_stdout,
+                "stderr": r_stderr,
                 "output": out_str,
-                "output_truncated": bool(out_trunc or t_trunc or remote.get("output_truncated")),
+                "output_truncated": bool(out_trunc or t_trunc or r_stdout_trunc or r_stderr_trunc or remote.get("output_truncated")),
                 "diagnosis": None if ok_flag else (remote.get("diagnosis") or diagnose_traceback(out_str, files)),
             }
         except Exception as re_err:
@@ -585,12 +602,15 @@ def execute_build_and_test(
         return {
             "build_id": build_id,
             "ok": False,
+            "exit_code": 1,
             "isolation": "hardened-local-rlimit",
             "duration_ms": round((time.time() - t_start) * 1000),
             "dependencies": deps,
             "logs": _cap_logs(logs),
             "tests": {"passed": 0, "failed": 0, "total": 0, "output": ""},
             "artifacts": [],
+            "stdout": "",
+            "stderr": err_str,
             "output": err_str,
             "output_truncated": out_trunc,
             "diagnosis": diagnose_traceback(err_str, files),
@@ -639,12 +659,15 @@ def execute_build_and_test(
                 return {
                     "build_id": build_id,
                     "ok": False,
+                    "exit_code": t_rc,
                     "isolation": "hardened-local-rlimit",
                     "duration_ms": round((time.time() - t_start) * 1000),
                     "dependencies": deps,
                     "logs": _cap_logs(logs),
                     "tests": test_summary,
                     "artifacts": [],
+                    "stdout": _cap_text(t_stdout, MAX_OUTPUT_CHARS)[0],
+                    "stderr": msg,
                     "output": msg,
                     "output_truncated": bool(t_raw_trunc),
                     "diagnosis": {
@@ -659,6 +682,8 @@ def execute_build_and_test(
             t_out_raw = (t_stdout + "\n" + t_stderr).strip()
             if t_flooded:
                 t_out_raw = f"Process terminated: output exceeded sandbox limit.\n{t_out_raw}".strip()
+            t_stdout_capped, t_stdout_trunc = _cap_text(t_stdout.strip(), MAX_OUTPUT_CHARS)
+            t_stderr_capped, t_stderr_trunc = _cap_text(t_stderr.strip(), MAX_OUTPUT_CHARS)
             t_out_capped, t_out_trunc = _cap_text(t_out_raw, MAX_TEST_OUTPUT_CHARS)
             out_capped, out_trunc = _cap_text(t_out_raw, MAX_OUTPUT_CHARS)
             ran_m = re.search(r"Ran (\d+) test", t_out_raw)
@@ -672,14 +697,17 @@ def execute_build_and_test(
                 return {
                     "build_id": build_id,
                     "ok": False,
+                    "exit_code": t_rc,
                     "isolation": "hardened-local-rlimit",
                     "duration_ms": round((time.time() - t_start) * 1000),
                     "dependencies": deps,
                     "logs": _cap_logs(logs),
                     "tests": test_summary,
                     "artifacts": [],
+                    "stdout": t_stdout_capped,
+                    "stderr": t_stderr_capped,
                     "output": out_capped,
-                    "output_truncated": bool(t_raw_trunc or out_trunc or t_out_trunc),
+                    "output_truncated": bool(t_raw_trunc or out_trunc or t_out_trunc or t_stdout_trunc or t_stderr_trunc),
                     "diagnosis": diagnose_traceback(t_out_raw, files),
                 }
 
@@ -689,12 +717,15 @@ def execute_build_and_test(
             return {
                 "build_id": build_id,
                 "ok": True,
+                "exit_code": 0,
                 "isolation": "hardened-local-rlimit",
                 "duration_ms": round((time.time() - t_start) * 1000),
                 "dependencies": deps,
                 "logs": _cap_logs(logs),
                 "tests": test_summary,
                 "artifacts": [],
+                "stdout": _cap_text(t_stdout.strip(), MAX_OUTPUT_CHARS)[0] if test_files else "",
+                "stderr": _cap_text(t_stderr.strip(), MAX_OUTPUT_CHARS)[0] if test_files else "",
                 "output": out_capped,
                 "output_truncated": bool(out_trunc),
                 "diagnosis": None,
@@ -708,12 +739,15 @@ def execute_build_and_test(
             return {
                 "build_id": build_id,
                 "ok": False,
+                "exit_code": 1,
                 "isolation": "hardened-local-rlimit",
                 "duration_ms": round((time.time() - t_start) * 1000),
                 "dependencies": deps,
                 "logs": _cap_logs(logs),
                 "tests": test_summary,
                 "artifacts": [],
+                "stdout": "",
+                "stderr": msg,
                 "output": msg,
                 "output_truncated": False,
                 "diagnosis": None,
@@ -733,12 +767,15 @@ def execute_build_and_test(
             return {
                 "build_id": build_id,
                 "ok": False,
+                "exit_code": rc,
                 "isolation": "hardened-local-rlimit",
                 "duration_ms": round((time.time() - t_start) * 1000),
                 "dependencies": deps,
                 "logs": _cap_logs(logs),
                 "tests": test_summary,
                 "artifacts": [],
+                "stdout": _cap_text(p_stdout, MAX_OUTPUT_CHARS)[0],
+                "stderr": msg,
                 "output": msg,
                 "output_truncated": bool(raw_trunc),
                 "diagnosis": {"error_type": "TimeoutExpired", "message": msg, "file": entrypoint, "line": 0, "hint": "Check for infinite loops or blocking network calls."},
@@ -748,6 +785,8 @@ def execute_build_and_test(
         if flooded:
             combined_raw = f"Process terminated: output exceeded sandbox limit.\n{combined_raw}"
             logs.append("[error] Process terminated: output exceeded sandbox limit.")
+        p_stdout_capped, stdout_trunc = _cap_text(p_stdout.strip(), MAX_OUTPUT_CHARS)
+        p_stderr_capped, stderr_trunc = _cap_text(p_stderr.strip(), MAX_OUTPUT_CHARS)
         combined_capped, out_trunc = _cap_text(combined_raw, MAX_OUTPUT_CHARS)
         ok = rc == 0
         logs.append(f"[run] Exited with code {rc}")
@@ -759,14 +798,17 @@ def execute_build_and_test(
         return {
             "build_id": build_id,
             "ok": ok,
+            "exit_code": rc,
             "isolation": "hardened-local-rlimit",
             "duration_ms": round((time.time() - t_start) * 1000),
             "dependencies": deps,
             "logs": _cap_logs(logs),
             "tests": test_summary,
             "artifacts": artifacts,
+            "stdout": p_stdout_capped,
+            "stderr": p_stderr_capped,
             "output": combined_capped,
-            "output_truncated": bool(raw_trunc or out_trunc),
+            "output_truncated": bool(raw_trunc or out_trunc or stdout_trunc or stderr_trunc),
             "diagnosis": None if ok else diagnose_traceback(p_stderr or combined_raw, files),
         }
 

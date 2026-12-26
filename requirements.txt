@@ -4,3 +4,4 @@ openai==3.76.1
 pydantic==2.14.4
 python-multipart==0.0.37
 httpx2[http2]==2.18.1
+argon2-cffi==25.1.0

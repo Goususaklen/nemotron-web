@@ -3643,12 +3643,20 @@ window.addEventListener("error", function(e) {
           return false;
         }
         lastBuildReport = data;
+        const exitCode = typeof data.exit_code === "number" ? data.exit_code : (data.ok ? 0 : 1);
+        const exitLabel = data.confirmation_required ? "CONFIRMATION REQUIRED" : ("EXIT " + exitCode + (data.ok ? " (PASSED)" : " (FAILED)"));
         const lines = [];
-        lines.push("=== BUILD REPORT (" + (data.build_id || "run") + " • " + (data.duration_ms || 0) + "ms • " + (data.isolation || "sandbox") + ") ===");
+        lines.push("=== BUILD REPORT (" + (data.build_id || "run") + " • " + exitLabel + " • " + (data.duration_ms || 0) + "ms • " + (data.isolation || "sandbox") + ") ===");
         if (data.dependencies && data.dependencies.length) lines.push("Dependencies: " + data.dependencies.join(", "));
         if (data.tests && data.tests.total > 0) lines.push("Unit Tests: " + data.tests.passed + "/" + data.tests.total + " passed");
         if (data.logs && data.logs.length) lines.push(data.logs.join("\n"));
-        lines.push("--- Output" + (data.output_truncated ? " (truncated)" : "") + " ---\n" + (data.output || "(No output)"));
+        const hasSplitStreams = (typeof data.stdout === "string" && data.stdout.length > 0) || (typeof data.stderr === "string" && data.stderr.length > 0);
+        if (hasSplitStreams) {
+          if (data.stdout) lines.push("--- stdout" + (data.output_truncated ? " (truncated)" : "") + " ---\n" + data.stdout);
+          if (data.stderr) lines.push("--- stderr" + (data.output_truncated ? " (truncated)" : "") + " ---\n" + data.stderr);
+        } else {
+          lines.push("--- Output" + (data.output_truncated ? " (truncated)" : "") + " ---\n" + (data.output || "(No output)"));
+        }
         if (data.diagnosis) {
           lines.push("--- Diagnosis ---\n[" + data.diagnosis.error_type + "] " + data.diagnosis.message + "\nHint: " + data.diagnosis.hint);
         }
