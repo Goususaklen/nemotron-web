@@ -1,7 +1,7 @@
 /* C7 service worker: cache the app shell only.
    Live API / streaming endpoints (e.g. /chat NDJSON, /health, /auth/*)
    are never intercepted or cached. */
-const CACHE_NAME = "c7-shell-v3";
+const CACHE_NAME = "c7-shell-v4";
 
 /* Same-origin static files that make up the app shell.
    "/sw.js" is deliberately excluded: the service worker itself must

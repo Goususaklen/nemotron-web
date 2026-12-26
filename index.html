@@ -61,6 +61,7 @@
     /* --- TOP HEADER (CHATGPT + GEMINI HYBRID) --- */
     .topbar {
       height: 54px;
+      min-height: 54px;
       padding: 0 14px;
       background: rgba(13, 14, 17, 0.85);
       backdrop-filter: blur(14px);
@@ -101,6 +102,7 @@
     .mode-pills {
       position: relative;
       display: flex; align-items: center;
+      min-height: 30px;
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 999px;
@@ -368,9 +370,10 @@
     #promptInput::placeholder { color: var(--muted); }
     .composer-tools {
       display: flex; align-items: center; justify-content: space-between;
+      min-height: 34px;
       margin-top: 8px;
     }
-    .tool-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .tool-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 30px; }
     .mini-btn {
       height: 30px; padding: 0 11px; border-radius: 999px;
       border: 1px solid var(--border); background: var(--surface);
@@ -395,9 +398,9 @@
 
     /* --- WORKSPACE IDE VIEW --- */
     .ws-toolbar {
-      padding: 8px 12px; background: var(--panel);
+      padding: 8px 12px; min-height: 48px; background: var(--panel);
       border-bottom: 1px solid var(--border);
-      display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+      display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none;
     }
     .ws-toolbar::-webkit-scrollbar { display: none; }
     .ws-btn {
@@ -410,9 +413,9 @@
     .ws-btn:active { transform: scale(0.95); }
     .ws-btn.primary { background: var(--gemini-blue); color: #0d0e11; border-color: var(--gemini-blue); font-weight: 600; }
     .file-pills {
-      padding: 7px 12px; background: var(--bg);
+      padding: 7px 12px; min-height: 39px; background: var(--bg);
       border-bottom: 1px solid var(--border);
-      display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+      display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none;
     }
     .file-pills::-webkit-scrollbar { display: none; }
     .file-pill {
@@ -654,6 +657,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      min-height: 28px;
       font-size: 11px;
       letter-spacing: 0.06em;
       text-transform: uppercase;
@@ -683,9 +687,27 @@
       display: flex;
       flex-direction: column;
       gap: 5px;
+      min-height: 48px;
       overflow-y: auto;
       max-height: 44dvh;
       padding-right: 2px;
+    }
+    .thread-empty {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 10px 6px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .thread-empty strong { color: var(--text-dim); font-weight: 600; font-size: 12.5px; }
+    .file-empty {
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.4;
+      white-space: nowrap;
+      padding: 4px 2px;
     }
     .thread-item {
       display: flex;
@@ -850,6 +872,16 @@
       box-shadow: none;
       color: var(--text);
     }
+    @keyframes modeGlow {
+      0% { box-shadow: 0 0 0 0 rgba(138, 180, 248, 0.30); }
+      100% { box-shadow: 0 0 0 7px rgba(138, 180, 248, 0); }
+    }
+    @keyframes modeFadeIn {
+      from { opacity: 0.86; transform: translateY(2px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .mode-pills.is-switching .mode-glide { animation: modeGlow 0.36s ease-out; }
+    .composer-inner.is-mode-switching { animation: modeFadeIn 0.24s var(--spring); }
 
     /* 05. Skeleton Handoff */
     @keyframes skelSweep {
@@ -874,6 +906,23 @@
     .skel-line.w-90 { width: 90%; }
     .skel-line.w-72 { width: 72%; }
     .skel-line.w-48 { width: 48%; }
+
+    /* Subtle loading skeletons for chat history and workspace files */
+    @keyframes skeletonShimmer {
+      0% { background-position: -180% 0; }
+      100% { background-position: 180% 0; }
+    }
+    .skeleton {
+      background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
+      background-size: 220% 100%;
+      animation: skeletonShimmer 1.35s ease-in-out infinite;
+      border-radius: 7px;
+      pointer-events: none;
+    }
+    .skeleton-pill { width: 74px; height: 25px; border-radius: 999px; flex-shrink: 0; }
+    .skeleton-thread { width: 100%; height: 46px; border-radius: var(--radius-ui, 7px); flex-shrink: 0; }
+    .skeleton-stack { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+    .skeleton-row { display: flex; align-items: center; gap: 6px; width: 100%; }
     .ai-body.handoff-in {
       animation: msgIn 0.22s var(--spring) both;
     }
@@ -988,6 +1037,7 @@
       flex: 1;
       justify-content: flex-end;
       min-width: 0;
+      min-height: 28px;
     }
     .search-expand {
       position: relative;
@@ -1494,7 +1544,11 @@
         <button type="button" class="ws-btn" onclick="downloadZip(this)">↓ Export</button>
         <button type="button" class="ws-btn hold-btn" id="deleteFileBtn" data-hold-hint="Hold to delete file" style="color:var(--red);"><span>Delete</span></button>
       </div>
-      <div class="file-pills" id="filePills"></div>
+      <div class="file-pills" id="filePills" aria-busy="true">
+        <span class="skeleton skeleton-pill"></span>
+        <span class="skeleton skeleton-pill"></span>
+        <span class="skeleton skeleton-pill"></span>
+      </div>
       <textarea id="editor" spellcheck="false" oninput="saveEditorContent()" onkeydown="handleEditorKey(event)"></textarea>
       <div class="ws-status-bar"><span id="wsFileMeta">main.py • 0 lines</span><span id="wsNetState">Online</span></div>
       <div id="terminal">$ C7 v2.1 Isolated Sandbox Console Ready.</div>
@@ -1567,7 +1621,13 @@
             <button type="button" class="thread-new-btn" onclick="startNewThread(); toggleDrawer(false);">+ New</button>
           </div>
         </div>
-        <div class="thread-list" id="threadList"></div>
+        <div class="thread-list" id="threadList" aria-busy="true">
+          <div class="skeleton-stack" aria-hidden="true">
+            <span class="skeleton skeleton-thread"></span>
+            <span class="skeleton skeleton-thread"></span>
+            <span class="skeleton skeleton-thread"></span>
+          </div>
+        </div>
       </div>
       </div>
     </nav>
@@ -2188,6 +2248,24 @@
       return `<div class="skel-wrap" aria-hidden="true">${widths.map(w => `<div class="skel-line ${w}"></div>`).join("")}</div>`;
     }
 
+    function renderThreadListSkeleton(count = 3) {
+      const box = document.getElementById("threadList");
+      if (!box) return;
+      const n = Math.max(1, Math.min(6, Number(count) || 3));
+      box.setAttribute("aria-busy", "true");
+      const rows = Array.from({ length: n }, () => '<span class="skeleton skeleton-thread"></span>').join("");
+      box.innerHTML = `<div class="skeleton-stack" aria-hidden="true">${rows}</div>`;
+    }
+
+    function renderWorkspaceSkeleton(count = 3) {
+      const pills = document.getElementById("filePills");
+      if (!pills) return;
+      const n = Math.max(1, Math.min(6, Number(count) || 3));
+      pills.setAttribute("aria-busy", "true");
+      const rows = Array.from({ length: n }, () => '<span class="skeleton skeleton-pill"></span>').join("");
+      pills.innerHTML = `<div class="skeleton-row" aria-hidden="true">${rows}</div>`;
+    }
+
     /* 06. Button to Progress */
     async function runBtnProgress(btn, asyncFn, opts = {}) {
       if (!btn || btn.dataset.progBusy === "1") {
@@ -2243,6 +2321,7 @@
     }
 
     /* 08. Search Expand */
+    let _threadSearchTimer = null;
     function expandThreadSearch(focusInput) {
       const wrap = document.getElementById("threadSearchWrap");
       const inp = document.getElementById("threadSearch");
@@ -2256,7 +2335,11 @@
       const wrap = document.getElementById("threadSearchWrap");
       const inp = document.getElementById("threadSearch");
       if (wrap && inp) wrap.classList.toggle("has-text", !!inp.value.trim());
-      if (typeof renderThreadList === "function") renderThreadList();
+      clearTimeout(_threadSearchTimer);
+      _threadSearchTimer = setTimeout(() => {
+        _threadSearchTimer = null;
+        if (typeof renderThreadList === "function") renderThreadList();
+      }, 250);
     }
 
     function collapseThreadSearchIfEmpty() {
@@ -2274,6 +2357,8 @@
       const wrap = document.getElementById("threadSearchWrap");
       const inp = document.getElementById("threadSearch");
       if (!inp) return;
+      clearTimeout(_threadSearchTimer);
+      _threadSearchTimer = null;
       inp.value = "";
       if (wrap) wrap.classList.remove("has-text");
       if (typeof renderThreadList === "function") renderThreadList();
@@ -2430,12 +2515,33 @@
       if (viewId === "viewNet") loadNodes();
     }
 
+    let _modeSwitchTimer = null;
     function setMode(m) {
+      const prevMode = modelMode;
       modelMode = m;
       safeSetStorage("c7_mode", m);
       document.querySelectorAll(".mode-pill").forEach(p => {
         p.classList.toggle("active", p.dataset.mode === m);
       });
+      if (prevMode !== m) {
+        const wrap = document.getElementById("modePills");
+        const composerInner = document.querySelector(".composer-inner");
+        if (wrap) {
+          wrap.classList.remove("is-switching");
+          void wrap.offsetWidth;
+          wrap.classList.add("is-switching");
+        }
+        if (composerInner) {
+          composerInner.classList.remove("is-mode-switching");
+          void composerInner.offsetWidth;
+          composerInner.classList.add("is-mode-switching");
+        }
+        clearTimeout(_modeSwitchTimer);
+        _modeSwitchTimer = setTimeout(() => {
+          if (wrap) wrap.classList.remove("is-switching");
+          if (composerInner) composerInner.classList.remove("is-mode-switching");
+        }, 380);
+      }
       requestAnimationFrame(updateModeGlide);
     }
 
@@ -3533,6 +3639,16 @@ window.addEventListener("error", function(e) {
       pills.innerHTML = "";
       const names = Object.keys(files);
       document.getElementById("fileCountBadge").textContent = names.length;
+      if (!names.length) {
+        activeFile = "";
+        pills.removeAttribute("aria-busy");
+        pills.innerHTML = '<div class="file-empty">No workspace files yet — tap + File to create one.</div>';
+        editor.value = "";
+        editor.placeholder = "No workspace files yet — create a file to start.";
+        updateWsMeta();
+        return;
+      }
+      editor.placeholder = "";
       if (!names.includes(activeFile)) activeFile = names[0] || "";
 
       names.forEach(fn => {
@@ -3543,6 +3659,7 @@ window.addEventListener("error", function(e) {
         b.onclick = () => { activeFile = fn; renderWorkspace(); };
         pills.appendChild(b);
       });
+      pills.removeAttribute("aria-busy");
       editor.value = activeFile ? (files[activeFile] || "") : "";
       updateWsMeta();
     }
@@ -3643,12 +3760,20 @@ window.addEventListener("error", function(e) {
           return false;
         }
         lastBuildReport = data;
+        const exitCode = typeof data.exit_code === "number" ? data.exit_code : (data.ok ? 0 : 1);
+        const exitLabel = data.confirmation_required ? "CONFIRMATION REQUIRED" : ("EXIT " + exitCode + (data.ok ? " (PASSED)" : " (FAILED)"));
         const lines = [];
-        lines.push("=== BUILD REPORT (" + (data.build_id || "run") + " • " + (data.duration_ms || 0) + "ms • " + (data.isolation || "sandbox") + ") ===");
+        lines.push("=== BUILD REPORT (" + (data.build_id || "run") + " • " + exitLabel + " • " + (data.duration_ms || 0) + "ms • " + (data.isolation || "sandbox") + ") ===");
         if (data.dependencies && data.dependencies.length) lines.push("Dependencies: " + data.dependencies.join(", "));
         if (data.tests && data.tests.total > 0) lines.push("Unit Tests: " + data.tests.passed + "/" + data.tests.total + " passed");
         if (data.logs && data.logs.length) lines.push(data.logs.join("\n"));
-        lines.push("--- Output" + (data.output_truncated ? " (truncated)" : "") + " ---\n" + (data.output || "(No output)"));
+        const hasSplitStreams = (typeof data.stdout === "string" && data.stdout.length > 0) || (typeof data.stderr === "string" && data.stderr.length > 0);
+        if (hasSplitStreams) {
+          if (data.stdout) lines.push("--- stdout" + (data.output_truncated ? " (truncated)" : "") + " ---\n" + data.stdout);
+          if (data.stderr) lines.push("--- stderr" + (data.output_truncated ? " (truncated)" : "") + " ---\n" + data.stderr);
+        } else {
+          lines.push("--- Output" + (data.output_truncated ? " (truncated)" : "") + " ---\n" + (data.output || "(No output)"));
+        }
         if (data.diagnosis) {
           lines.push("--- Diagnosis ---\n[" + data.diagnosis.error_type + "] " + data.diagnosis.message + "\nHint: " + data.diagnosis.hint);
         }
@@ -4302,10 +4427,18 @@ window.addEventListener("error", function(e) {
         if ((t.title || "").toLowerCase().includes(q)) return true;
         return (t.messages || []).some(m => (m.content || "").toLowerCase().includes(q));
       });
-      if (!items.length) {
-        box.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px;">No matching chats.</div>';
+      const hasAnyMessages = c7Threads.some(t => Array.isArray(t.messages) && t.messages.length > 0);
+      if (!q && (!c7Threads.length || !hasAnyMessages)) {
+        box.removeAttribute("aria-busy");
+        box.innerHTML = '<div class="thread-empty"><strong>No chats yet</strong><span>Start a new chat and it will appear here.</span></div>';
         return;
       }
+      if (!items.length) {
+        box.removeAttribute("aria-busy");
+        box.innerHTML = '<div class="thread-empty">No matching chats.</div>';
+        return;
+      }
+      box.removeAttribute("aria-busy");
       box.innerHTML = "";
       const frag = document.createDocumentFragment();
       items.forEach(t => {
@@ -4426,6 +4559,7 @@ window.addEventListener("error", function(e) {
         if (showFeedback) alert("Sign in via Account & Sync to enable Turso cloud sync.");
         return false;
       }
+      if (typeof renderThreadListSkeleton === "function") renderThreadListSkeleton();
       try {
         const res = await fetch("/api/threads", {
           headers: buildAuthHeaders(false, false),
@@ -4466,6 +4600,8 @@ window.addEventListener("error", function(e) {
         return true;
       } catch (_) {
         return false;
+      } finally {
+        if (typeof renderThreadList === "function") renderThreadList();
       }
     }
 

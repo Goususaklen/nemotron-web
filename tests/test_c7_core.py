@@ -462,7 +462,7 @@ class TestC7ProviderFailoverAndGuardrails(unittest.TestCase):
         main.PROVIDER_COOLDOWNS.clear()
         main.RATE_BUCKET.clear()
 
-    def test_provider_chain_strictly_nvidia_groq_gemini(self):
+    def test_provider_chain_strictly_nvidia_groq_perplexity(self):
         import asyncio
         import json
         from unittest import mock
@@ -470,7 +470,7 @@ class TestC7ProviderFailoverAndGuardrails(unittest.TestCase):
         allowed_urls = {
             "https://integrate.api.nvidia.com/v1",
             "https://api.groq.com/openai/v1",
-            "https://generativelanguage.googleapis.com/v1beta/openai/",
+            "https://api.perplexity.ai",
         }
         seen = []
 
@@ -491,7 +491,7 @@ class TestC7ProviderFailoverAndGuardrails(unittest.TestCase):
             )
 
         owner_tok = "Bearer " + main.make_token(1, "ownerhash", "owner")
-        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "GEMINI_API_KEY": "AIzaUnit"}
+        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "PERPLEXITY_API_KEY": "pplx-unit1234567890"}
 
         async def _run():
             for mode, img in (
@@ -552,7 +552,7 @@ class TestC7ProviderFailoverAndGuardrails(unittest.TestCase):
             return _make_client()
 
         owner_tok = "Bearer " + main.make_token(1, "ownerhash", "owner")
-        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "GEMINI_API_KEY": "AIzaUnit"}
+        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "PERPLEXITY_API_KEY": "pplx-unit1234567890"}
 
         async def _run():
             req_obj = _make_chat_req("Hello friend, tell me a quick joke about robots!", mode="vibe")
@@ -611,7 +611,7 @@ class TestC7ProviderFailoverAndGuardrails(unittest.TestCase):
             return client
 
         owner_tok = "Bearer " + main.make_token(1, "ownerhash", "owner")
-        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "GEMINI_API_KEY": "AIzaUnit"}
+        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "PERPLEXITY_API_KEY": "pplx-unit1234567890"}
 
         async def _run_partial():
             req_obj = _make_chat_req("Tell me something interesting about space today.", mode="vibe")
@@ -1727,10 +1727,11 @@ class TestC7UpgradesGuardrailsAndMetadata(unittest.TestCase):
             cr = main.ChatRequest(messages=[{"role": "user", "content": "hi"}])
             self.assertFalse(cr.auto_heal)
 
-        # Provider inference covers NVIDIA, Groq, Gemini
+        # Provider inference covers NVIDIA, Groq, Perplexity
         self.assertEqual(main._infer_provider_name("nvidia/nemotron-3.5-lightning-30b-a3b"), "nvidia")
         self.assertEqual(main._infer_provider_name("openai/gpt-oss-120b"), "groq")
-        self.assertEqual(main._infer_provider_name("gemini-2.5-flash"), "gemini")
+        self.assertEqual(main._infer_provider_name("sonar"), "perplexity")
+        self.assertEqual(main._infer_provider_name("sonar-pro"), "perplexity")
 
         # Stalled provider with slow close() fails over cleanly and emits provider/model metadata
         class _StallStream:
@@ -1763,7 +1764,7 @@ class TestC7UpgradesGuardrailsAndMetadata(unittest.TestCase):
             return client
 
         owner_tok = "Bearer " + main.make_token(1, "ownerhash", "owner")
-        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "GEMINI_API_KEY": "AIzaUnit"}
+        env = {"NVIDIA_API_KEY": "nvapi-unit", "GROQ_API_KEY": "gsk_unit", "PERPLEXITY_API_KEY": "pplx-unit1234567890"}
 
         async def _run_failover():
             req_obj = _make_chat_req("Hello friend, tell me a quick joke about robots!", mode="vibe")
@@ -1852,7 +1853,7 @@ class TestC7UpgradesGuardrailsAndMetadata(unittest.TestCase):
             sw = fh.read()
         self.assertNotIn('"/sw.js"', sw.split("const APP_SHELL =")[1].split("]")[0])
         self.assertIn('if (url.pathname === "/sw.js") return;', sw)
-        self.assertIn('const CACHE_NAME = "c7-shell-v3";', sw)
+        self.assertIn('const CACHE_NAME = "c7-shell-v4";', sw)
 
         with open(os.path.join(root, "index.html"), encoding="utf-8") as fh:
             html = fh.read()
