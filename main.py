@@ -385,7 +385,7 @@ _CIRCUIT_LOCK = threading.Lock()
 PROVIDER_COOLDOWN_POLICY: Dict[str, Dict[str, int]] = {
     "nvidia": {"rate_limit": 60, "server_error": 45, "timeout": 45, "auth_error": 300, "default": 90, "max": 300},
     "groq": {"rate_limit": 60, "server_error": 45, "timeout": 40, "auth_error": 300, "default": 90, "max": 300},
-    "gemini": {"rate_limit": 60, "server_error": 45, "timeout": 40, "auth_error": 300, "default": 90, "max": 300},
+    "perplexity": {"rate_limit": 60, "server_error": 45, "timeout": 40, "auth_error": 300, "default": 90, "max": 300},
     "default": {"rate_limit": 60, "server_error": 45, "timeout": 45, "auth_error": 300, "default": 120, "max": 300},
 }
 
@@ -1875,7 +1875,7 @@ _SECRET_REDACT_RE = re.compile(
     r"|eyJ[A-Za-z0-9_\-.]{10,}"
     r"|github_pat_[A-Za-z0-9_]+"
     r"|gh[pousr]_[A-Za-z0-9_]{12,}"
-    r"|(?:^|(?<=[^A-Za-z0-9]))(?:nvapi|gsk|sk|AIza)[A-Za-z0-9_\-]{12,})"
+    r"|(?:^|(?<=[^A-Za-z0-9]))(?:nvapi|gsk|pplx|sk)[A-Za-z0-9_\-]{12,})"
 )
 _URL_SECRET_PARAM_RE = re.compile(r"(?i)([?&](?:key|api_key|token|auth|secret)=)[^&\s]+")
 
@@ -1885,7 +1885,7 @@ def _sanitize_provider_error(exc: Exception, max_len: int = 180) -> str:
     for env_key in (
         "NVIDIA_API_KEY",
         "GROQ_API_KEY",
-        "GEMINI_API_KEY",
+        "PERPLEXITY_API_KEY",
         "TURSO_AUTH_TOKEN",
         "GMAIL_WEBHOOK_URL",
         "AUTH_SECRET",
@@ -1943,10 +1943,11 @@ def _provider_cooldown_for_error(exc: Exception, model_id: str = "") -> int:
 
 def _infer_provider_name(model_id: str) -> str:
     low = (model_id or "").strip().lower()
+    pplx_env_model = os.environ.get("PERPLEXITY_MODEL", "").strip().lower()
     if low.startswith("nvidia/") or "nemotron" in low:
         return "nvidia"
-    if low.startswith("gemini"):
-        return "gemini"
+    if low.startswith(("sonar", "perplexity/", "r1-1776")) or (pplx_env_model and low == pplx_env_model):
+        return "perplexity"
     if low.startswith(("openai/", "groq/", "qwen/")) or "gpt-oss" in low:
         return "groq"
     return "unknown"
@@ -2003,7 +2004,8 @@ def debug_providers(
     return {
         "nvidia": bool(os.environ.get("NVIDIA_API_KEY", "").strip()),
         "groq": bool(os.environ.get("GROQ_API_KEY", "").strip()),
-        "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        "perplexity": bool(os.environ.get("PERPLEXITY_API_KEY", "").strip()),
+        "perplexity_model": os.environ.get("PERPLEXITY_MODEL", "").strip() or "sonar",
         "cooling_down": cooling,
         "circuit_breakers": get_provider_circuit_status(),
     }
@@ -2057,8 +2059,8 @@ async def chat(
 
     api_key = os.environ.get("NVIDIA_API_KEY", "").strip()
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
-    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not (api_key or groq_key or gemini_key):
+    perplexity_key = os.environ.get("PERPLEXITY_API_KEY", "").strip()
+    if not (api_key or groq_key or perplexity_key):
         raise HTTPException(status_code=500, detail="No AI API key configured in Render Environment.")
     if not req.messages and not has_image:
         raise HTTPException(status_code=400, detail="Message list cannot be empty.")
@@ -2163,17 +2165,19 @@ async def chat(
         active_mode = _heuristic_mode(_last_user_text()) if (not has_image and mode == "vibe") else mode
         NVIDIA_URL = "https://integrate.api.nvidia.com/v1"
         GROQ_URL = "https://api.groq.com/openai/v1"
-        GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+        # AsyncOpenAI appends /chat/completions to base_url -> https://api.perplexity.ai/chat/completions
+        PERPLEXITY_URL = "https://api.perplexity.ai"
+        perplexity_model = os.environ.get("PERPLEXITY_MODEL", "").strip() or "sonar"
         NO_THINK = {"chat_template_kwargs": {"enable_thinking": False}}
 
         chain = []
         if has_image:
-            if gemini_key:
-                chain.append((get_async_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=15.0, connect_timeout=3.5), "gemini-2.5-flash", None, 2048))
             if api_key:
                 chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=15.0, connect_timeout=3.5), "nvidia/nemotron-3.5-super-vl-120b-a12b", NO_THINK, 2048))
             if groq_key:
                 chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=15.0, connect_timeout=3.5), "qwen/qwen3.8-27b", None, 2048))
+            if perplexity_key:
+                chain.append((get_async_pooled_client(base_url=PERPLEXITY_URL, api_key=perplexity_key, timeout=15.0, connect_timeout=3.5), perplexity_model, None, 2048))
             return chain
 
         if active_mode == "lite":
@@ -2181,8 +2185,8 @@ async def chat(
                 chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=7.0, connect_timeout=3.0), "openai/gpt-oss-20b", None, 700))
             if api_key:
                 chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=7.0, connect_timeout=3.0), "nvidia/nemotron-3.5-lightning-30b-a3b", NO_THINK, 700))
-            if gemini_key:
-                chain.append((get_async_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=8.0, connect_timeout=3.0), "gemini-2.5-flash-lite", None, 700))
+            if perplexity_key:
+                chain.append((get_async_pooled_client(base_url=PERPLEXITY_URL, api_key=perplexity_key, timeout=8.0, connect_timeout=3.0), perplexity_model, None, 700))
             if groq_key:
                 chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=7.0, connect_timeout=3.0), "groq/compound-mini", None, 700))
             return chain
@@ -2192,17 +2196,17 @@ async def chat(
                 chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=30.0, connect_timeout=3.5), "nvidia/nemotron-3-ultra-550b-a55b", {"chat_template_kwargs": {"enable_thinking": True}}, 8192))
             if groq_key:
                 chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=22.0, connect_timeout=3.5), "openai/gpt-oss-120b", None, 6000))
-            if gemini_key:
-                chain.append((get_async_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=12.0, connect_timeout=3.5), "gemini-2.5-flash", None, 3000))
+            if perplexity_key:
+                chain.append((get_async_pooled_client(base_url=PERPLEXITY_URL, api_key=perplexity_key, timeout=15.0, connect_timeout=3.5), perplexity_model, None, 3000))
             return chain
 
         if active_mode == "builder":
             if api_key:
                 chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=30.0, connect_timeout=3.5), "nvidia/nemotron-3-ultra-550b-a55b", NO_THINK, 8192))
-            if gemini_key:
-                chain.append((get_async_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=14.0, connect_timeout=3.5), "gemini-2.5-flash", None, 8192))
             if groq_key:
                 chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=12.0, connect_timeout=3.5), "openai/gpt-oss-120b", None, 8192))
+            if perplexity_key:
+                chain.append((get_async_pooled_client(base_url=PERPLEXITY_URL, api_key=perplexity_key, timeout=14.0, connect_timeout=3.5), perplexity_model, None, 8192))
             if api_key:
                 chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=12.0, connect_timeout=3.5), "nvidia/nemotron-3.5-lightning-30b-a3b", NO_THINK, 8192))
             return chain
@@ -2212,8 +2216,8 @@ async def chat(
             chain.append((get_async_pooled_client(base_url=NVIDIA_URL, api_key=api_key, timeout=8.0, connect_timeout=3.0), "nvidia/nemotron-3.5-lightning-30b-a3b", NO_THINK, 900))
         if groq_key:
             chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=8.0, connect_timeout=3.0), "openai/gpt-oss-120b", None, 900))
-        if gemini_key:
-            chain.append((get_async_pooled_client(base_url=GEMINI_URL, api_key=gemini_key, timeout=9.0, connect_timeout=3.0), "gemini-2.5-flash", None, 900))
+        if perplexity_key:
+            chain.append((get_async_pooled_client(base_url=PERPLEXITY_URL, api_key=perplexity_key, timeout=10.0, connect_timeout=3.0), perplexity_model, None, 900))
         if groq_key:
             chain.append((get_async_pooled_client(base_url=GROQ_URL, api_key=groq_key, timeout=8.0, connect_timeout=3.0), "openai/gpt-oss-20b", None, 900))
         return chain

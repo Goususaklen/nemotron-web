@@ -7,7 +7,7 @@ It routes each request to the right model, verifies generated code in a sandbox,
 
 ## Features
 
-- **Multi-provider routing** — FastAPI tries NVIDIA, Groq, and Gemini in order, with per-model cooldowns and automatic failover when a provider is slow or down.
+- **Multi-provider routing** — FastAPI tries NVIDIA, Groq, and Perplexity in order, with per-model cooldowns and automatic failover when a provider is slow or down.
 - **PWA support** — installable app shell (`manifest.json` + `sw.js`) with offline-capable repeat loads; live API and streaming traffic is never cached.
 - **Verification engine** — generated code is checked by independent tests (`verification_engine.py`) before it is trusted, with a pass/fail report you can download.
 - **Sandbox & device modules** — isolated code execution (`sandbox_service.py`), APK/binary inspection, workspace diffs and rollback, plus registered hardware nodes (ESP32 etc. via `direct_device.py` and `/nodes`).
@@ -34,7 +34,7 @@ It routes each request to the right model, verifies generated code in a sandbox,
 │ Providers  │  │ Local modules                 │
 │ NVIDIA     │  │ verification_engine.py        │
 │ Groq       │  │ sandbox_service.py            │
-│ Gemini     │  │ direct_device.py (device I/O) │
+│ Perplexity │  │ direct_device.py (device I/O) │
 └────────────┘  └───────────────────────────────┘
 ```
 
@@ -52,7 +52,8 @@ Set the environment variables your deployment needs (names only — never commit
 | --- | --- |
 | `NVIDIA_API_KEY` | NVIDIA provider (first in the routing chain) |
 | `GROQ_API_KEY` | Groq provider (failover) |
-| `GEMINI_API_KEY` | Gemini provider (failover) |
+| `PERPLEXITY_API_KEY` | Perplexity provider (failover, OpenAI-compatible) |
+| `PERPLEXITY_MODEL` | Optional Perplexity model override (defaults to `sonar`) |
 | `AUTH_SECRET` | Session/JWT signing secret (required in production) |
 | `AUTH_SECRET_PREVIOUS` | Previous `AUTH_SECRET`, for smooth secret rotation |
 | `DATA_ENCRYPTION_KEY` | Encrypts stored account data (e.g. emails) |

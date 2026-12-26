@@ -364,6 +364,11 @@ class TestC7HardeningIntegration(unittest.TestCase):
         # Provider cooldown classification honors model_id
         self.assertEqual(main._provider_cooldown_for_error(TimeoutError("t"), "groq/compound-mini"), main.PROVIDER_COOLDOWN_POLICY["groq"]["timeout"])
         self.assertEqual(main._provider_cooldown_for_error(TimeoutError("t"), "nvidia/nemotron-3-ultra-550b-a55b"), main.PROVIDER_COOLDOWN_POLICY["nvidia"]["timeout"])
+        self.assertEqual(main._provider_cooldown_for_error(TimeoutError("t"), "sonar"), main.PROVIDER_COOLDOWN_POLICY["perplexity"]["timeout"])
+        self.assertEqual(main._infer_provider_name("sonar"), "perplexity")
+        with mock.patch.dict(os.environ, {"PERPLEXITY_MODEL": "sonar-reasoning-pro"}, clear=False):
+            self.assertEqual(main._infer_provider_name("sonar-reasoning-pro"), "perplexity")
+        self.assertNotIn("pplx-SECRETKEYVALUE123456", main._sanitize_provider_error(RuntimeError("bad key pplx-SECRETKEYVALUE123456")))
 
     def test_backup_db_script_sqlite_and_turso_dump(self):
         backup_db = _load_backup_module()
