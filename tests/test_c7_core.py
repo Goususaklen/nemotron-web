@@ -1853,7 +1853,7 @@ class TestC7UpgradesGuardrailsAndMetadata(unittest.TestCase):
             sw = fh.read()
         self.assertNotIn('"/sw.js"', sw.split("const APP_SHELL =")[1].split("]")[0])
         self.assertIn('if (url.pathname === "/sw.js") return;', sw)
-        self.assertIn('const CACHE_NAME = "c7-shell-v3";', sw)
+        self.assertIn('const CACHE_NAME = "c7-shell-v4";', sw)
 
         with open(os.path.join(root, "index.html"), encoding="utf-8") as fh:
             html = fh.read()

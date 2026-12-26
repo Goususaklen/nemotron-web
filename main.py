@@ -2610,6 +2610,24 @@ async def _persist_threads_sync(ukey: str, raw: str, now_ms: int):
         print("Background thread sync warning:", type(threads_err).__name__)
 
 
+def _clamp_pagination(limit: Any, offset: Any, default_limit: int = 50, max_limit: int = 100) -> Tuple[int, int]:
+    """Safe pagination bounds for public list endpoints (limit clamped, offset >= 0)."""
+    try:
+        lim = int(limit)
+    except (TypeError, ValueError):
+        lim = default_limit
+    try:
+        off = int(offset)
+    except (TypeError, ValueError):
+        off = 0
+    if lim < 1:
+        lim = default_limit
+    lim = min(lim, max_limit)
+    if off < 0:
+        off = 0
+    return lim, off
+
+
 def _c7_sync_user_key(request: _C7SyncRequest) -> str:
     eff_auth = _resolve_authorization(request.headers.get("authorization"), request)
     claims = verify_token(eff_auth)
@@ -2628,7 +2646,8 @@ def _c7_sync_user_key(request: _C7SyncRequest) -> str:
 
 
 @app.get("/api/threads")
-async def api_get_threads(request: _C7SyncRequest):
+async def api_get_threads(request: _C7SyncRequest, limit: int = 50, offset: int = 0):
+    page_limit, page_offset = _clamp_pagination(limit, offset)
     enforce_rate_limit("threads_get:" + _client_ip(request), 40, 60)
     ukey = _c7_sync_user_key(request)
     rows = None
@@ -2658,7 +2677,13 @@ async def api_get_threads(request: _C7SyncRequest):
         if not rows:
             raise HTTPException(status_code=503, detail="Cloud chat sync temporarily unavailable.")
     if not rows or not rows[0][0]:
-        return {"threads": [], "updated_at": 0}
+        return {
+            "threads": [],
+            "updated_at": 0,
+            "total": 0,
+            "limit": page_limit,
+            "offset": page_offset,
+        }
     decoded_raw = _decrypt_field_opt(rows[0][0])
     if decoded_raw is None:
         raise HTTPException(status_code=503, detail="Stored thread snapshot could not be decrypted.")
@@ -2672,13 +2697,60 @@ async def api_get_threads(request: _C7SyncRequest):
         updated_at = int(rows[0][1] or 0)
     except (TypeError, ValueError):
         updated_at = 0
+    total = len(threads)
+    paged_threads = threads[page_offset: page_offset + page_limit]
     out: Dict[str, Any] = {
-        "threads": threads,
+        "threads": paged_threads,
+        "total": total,
+        "limit": page_limit,
+        "offset": page_offset,
         "updated_at": updated_at,
     }
     if degraded:
         out["degraded"] = True
     return out
+
+
+@app.get("/api/history")
+def api_get_history(
+    request: Request,
+    authorization: Optional[str] = Header(default=""),
+    limit: int = 50,
+    offset: int = 0,
+):
+    client_ip = _client_ip(request)
+    eff_auth = _resolve_authorization(authorization, request)
+    claims = verify_token(eff_auth)
+    if not claims:
+        raise HTTPException(status_code=401, detail="Sign in required to read chat history.")
+    enforce_rate_limit("history_get:" + client_ip, 60, 60)
+    try:
+        uid = int(claims["uid"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Invalid session token.")
+    page_limit, page_offset = _clamp_pagination(limit, offset)
+    try:
+        _ensure_auth_db_ready()
+        row = db_query(
+            "SELECT history_json FROM users WHERE id = ?",
+            (uid,),
+            fetch="one",
+        )
+    except Exception as db_err:
+        print("history_get DB error:", type(db_err).__name__)
+        raise HTTPException(status_code=503, detail="Account database temporarily unavailable.")
+    if not row:
+        raise HTTPException(status_code=404, detail="User not found.")
+    raw_history = _safe_json_loads(decrypt_field(row[0] or "") or "[]", [])
+    if not isinstance(raw_history, list):
+        raw_history = []
+    total = len(raw_history)
+    return {
+        "history": raw_history[page_offset: page_offset + page_limit],
+        "total": total,
+        "limit": page_limit,
+        "offset": page_offset,
+    }
 
 
 @app.post("/api/threads/sync")
